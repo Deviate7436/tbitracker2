@@ -743,6 +743,26 @@ function resolvePages(own,dmPages,voice){
       audio_url:a.url||null,audio_name:a.name||null};
   });
 }
+// ── Unified media model (Dec 2026): every card's media is a list of pages ──────
+// Old single-PDF media (card pdf / Default Media pdf) shows as a virtual "Page 1" until edited.
+// Card audio (prayer.audio) and Default Media voice audio act as "whole-prayer audio":
+// they play on any page that has no audio of its own.
+function cardPagesOf(prayer){
+  if(prayer&&Array.isArray(prayer.pages)&&prayer.pages.length)return prayer.pages;
+  if(prayer&&prayer.pdf)return [{id:`legacy-${prayer.id}`,label:"Page 1",status:prayer.status||"Not Started",pdf_url:prayer.pdf,pdf_name:prayer.pdf_name||null,annotations:prayer.annotations||null,legacy:true}];
+  return [];
+}
+function dmPagesOf(dm){
+  if(dm&&Array.isArray(dm.pages)&&dm.pages.length)return dm.pages;
+  if(dm&&dm.pdf)return [{id:"legacy-dm",label:"Page 1",pdf_url:dm.pdf,pdf_name:dm.pdf_name||null,legacy:true}];
+  return [];
+}
+function viewerPagesFor(prayer,dm,voice){
+  const whole=(prayer&&prayer.audio)?{url:prayer.audio,name:prayer.audio_name||null}:getDefaultAudioForVoice(dm||{},voice);
+  let base=resolvePages(cardPagesOf(prayer),dmPagesOf(dm),voice);
+  if(!base.length&&whole.url)base=[{id:"audio-only",label:"Page 1",pdf_url:null}];
+  return base.map(pg=>pg.audio_url?pg:{...pg,audio_url:whole.url||null,audio_name:whole.name||null});
+}
 const OPTIONAL_SECTIONS = {
   torah:{part:TORAH_SERVICE_PART,defs:TORAH_SERVICE_PRAYERS},
   shacharit:{part:SHACHARIT_PART,defs:SHACHARIT_PRAYERS},
@@ -1740,31 +1760,51 @@ function MultiPageViewer({pages,title,onClose,canAnnotate=false,onSavePageAnnota
     const dx=t.clientX-st.x,dy=t.clientY-st.y;
     if(Math.abs(dx)>60&&Math.abs(dx)>Math.abs(dy)*1.5&&Date.now()-st.t<800){dx<0?goNext():goPrev();}
   }
-  return <div style={{position:"fixed",inset:0,background:"rgba(10,30,60,0.85)",zIndex:3000,display:"flex",flexDirection:"column"}}>
-    <div style={{background:C.navy,padding:"10px 16px",display:"flex",alignItems:"center",gap:12,flexShrink:0}}>
-      <span style={{fontFamily:"Raleway,sans-serif",fontWeight:"800",color:"white",fontSize:15,flex:1}}>{title}</span>
-      {page.pdf_url&&<button onClick={()=>startDownload("page")} disabled={!!dlBusy} title="Download this page's PDF" style={{background:"none",border:`1px solid ${C.gold}`,color:C.gold,borderRadius:7,padding:"4px 9px",fontSize:12,fontWeight:"700",fontFamily:"Raleway,sans-serif",cursor:dlBusy?"wait":"pointer",whiteSpace:"nowrap"}}>{dlBusy==="page"?"Preparing…":"⬇ This page"}</button>}
-      {pagesWithPdf.length>1&&<button onClick={()=>startDownload("all")} disabled={!!dlBusy} title="Download all pages as one PDF" style={{background:C.gold,border:`1px solid ${C.gold}`,color:C.navy,borderRadius:7,padding:"4px 9px",fontSize:12,fontWeight:"800",fontFamily:"Raleway,sans-serif",cursor:dlBusy?"wait":"pointer",whiteSpace:"nowrap"}}>{dlBusy==="all"?"Preparing…":"⬇ All pages"}</button>}
-      <span style={{fontFamily:"Raleway,sans-serif",fontSize:12,color:"rgba(255,255,255,0.7)"}}>{pageLabel(page,pageIdx)===`Page ${pageIdx+1}`?`Page ${pageIdx+1} of ${total}`:`${pageLabel(page,pageIdx)} · ${pageIdx+1} of ${total}`}</span>
-      <button onClick={onClose} style={{background:"none",border:"none",color:"white",fontSize:22,cursor:"pointer",lineHeight:1}}>✕</button>
-    </div>
-    {page.audio_url&&<div style={{background:"#0a2a4a",padding:"8px 16px",flexShrink:0}}>
-      <AudioPlayer key={`a-${pageIdx}`} controlRef={audioCtl} url={page.audio_url} name={page.audio_name||`${title} — ${pageLabel(page,pageIdx)}`}/>
-    </div>}
-    <div onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} style={{flex:1,overflow:"auto",display:"flex",flexDirection:"column",background:"white"}}>
-      {page.pdf_url
-        ?<PdfCanvasDocument key={`${pageIdx}-${page.pdf_url}`} url={page.pdf_url} title={`${title} — ${pageLabel(page,pageIdx)}`}
-          annotations={page.annotations||null} canAnnotate={canAnnotate&&!!onSavePageAnnotations}
-          onSaveAnnotations={onSavePageAnnotations?(ann=>onSavePageAnnotations(pageIdx,ann)):null}
-          onAnnotatingChange={setAnnotating}/>
-        :<div style={{display:"flex",alignItems:"center",justifyContent:"center",height:"100%",color:"rgba(255,255,255,0.5)",fontFamily:"Raleway,sans-serif"}}>No PDF for this page</div>}
-    </div>
-    <div style={{background:C.navy,padding:"12px 16px",display:"flex",justifyContent:"space-between",alignItems:"center",flexShrink:0}}>
-      <button onClick={goPrev} disabled={pageIdx===0||annotating} style={{padding:"8px 20px",borderRadius:8,border:"none",background:pageIdx===0?"#1a3a5c":"white",color:pageIdx===0?"#456":"#1a3a5c",fontFamily:"Raleway,sans-serif",fontWeight:"700",fontSize:14,cursor:pageIdx===0?"not-allowed":"pointer"}}>← Prev</button>
-      <div style={{display:"flex",gap:6}}>
-        {pages.map((_,i)=><button key={i} onClick={()=>{if(!annotating)setPageIdx(i);}} style={{width:28,height:28,borderRadius:"50%",border:"none",background:i===pageIdx?"white":"rgba(255,255,255,0.2)",color:i===pageIdx?C.navy:"white",fontFamily:"Raleway,sans-serif",fontWeight:"700",fontSize:12,cursor:"pointer"}}>{i+1}</button>)}
+  const {isMobile}=useBreakpoint();
+  function requestClose(){
+    if(annotatingRef.current&&!window.confirm("Discard unsaved notes and close?"))return;
+    onClose();
+  }
+  useEffect(()=>{
+    function onKey(e){if(e.key==="Escape"&&!annotatingRef.current&&!askNotes)onClose();}
+    window.addEventListener("keydown",onKey);
+    return ()=>window.removeEventListener("keydown",onKey);
+  },[askNotes,onClose]);
+  // Close on a click outside: both press and release must land on the backdrop, and not while annotating
+  const downOutside=useRef(false);
+  const bubble=(i)=>({width:30,height:30,borderRadius:"50%",border:`1.5px solid ${i===pageIdx?C.navy:"#ced4da"}`,background:i===pageIdx?C.navy:"white",color:i===pageIdx?"white":C.navy,fontFamily:"Raleway,sans-serif",fontWeight:"800",fontSize:12,cursor:annotating?"not-allowed":"pointer",flexShrink:0});
+  const arrow=(dis)=>({width:34,height:30,borderRadius:8,border:"1px solid #dee2e6",background:dis?"#f1f3f5":"white",color:dis?"#adb5bd":C.navy,fontSize:16,fontWeight:"800",cursor:dis?"default":"pointer",flexShrink:0});
+  const dlBtn={background:"none",border:`1px solid ${C.gold}`,color:C.gold,borderRadius:7,padding:"4px 9px",fontSize:12,fontWeight:"700",fontFamily:"Raleway,sans-serif",cursor:dlBusy?"wait":"pointer",whiteSpace:"nowrap"};
+  return <div
+    onPointerDown={e=>{downOutside.current=e.target===e.currentTarget;}}
+    onPointerUp={e=>{if(downOutside.current&&e.target===e.currentTarget&&!annotatingRef.current)onClose();downOutside.current=false;}}
+    style={{position:"fixed",inset:0,background:"rgba(10,30,60,0.88)",zIndex:3000,display:"flex",alignItems:"center",justifyContent:"center",padding:isMobile?6:16}}>
+    <div style={{width:"100%",maxWidth:isMobile?"100%":860,height:isMobile?"96vh":"88vh",background:"white",borderRadius:isMobile?12:16,overflow:"hidden",boxShadow:"0 24px 80px rgba(0,0,0,0.5)",display:"flex",flexDirection:"column"}}>
+      <div style={{display:"flex",alignItems:"center",gap:8,padding:isMobile?"10px 12px":"12px 18px",background:C.navy,flexShrink:0,flexWrap:"wrap"}}>
+        <span style={{color:"white",fontFamily:"Raleway,sans-serif",fontWeight:"700",fontSize:15,flex:"1 1 160px",minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>📄 {title}{total>1?<span style={{fontWeight:"600",fontSize:12,color:"rgba(255,255,255,0.7)",marginLeft:8}}>{pageLabel(page,pageIdx)} · {pageIdx+1} of {total}</span>:null}</span>
+        {page.pdf_url&&<button onClick={()=>startDownload("page")} disabled={!!dlBusy} title="Download this page's PDF" style={dlBtn}>{dlBusy==="page"?"Preparing…":(total>1?"⬇ This page":"⬇ PDF")}</button>}
+        {pagesWithPdf.length>1&&<button onClick={()=>startDownload("all")} disabled={!!dlBusy} title="Download all pages as one PDF" style={{...dlBtn,background:C.gold,color:C.navy,fontWeight:"800"}}>{dlBusy==="all"?"Preparing…":"⬇ All pages"}</button>}
+        {page.audio_url&&<button onClick={()=>downloadAudioAsMp3(page.audio_url,page.audio_name||`${title} — ${pageLabel(page,pageIdx)}`).catch(()=>alert("Could not download the audio."))} title="Download audio (MP3)" style={dlBtn}>⬇ Audio</button>}
+        <button onClick={requestClose} aria-label="Close" style={{background:"none",border:"none",color:"white",fontSize:24,cursor:"pointer",lineHeight:1,flexShrink:0}}>✕</button>
       </div>
-      <button onClick={goNext} disabled={pageIdx===total-1||annotating} style={{padding:"8px 20px",borderRadius:8,border:"none",background:pageIdx===total-1?"#1a3a5c":"white",color:pageIdx===total-1?"#456":"#1a3a5c",fontFamily:"Raleway,sans-serif",fontWeight:"700",fontSize:14,cursor:pageIdx===total-1?"not-allowed":"pointer"}}>Next →</button>
+      {page.audio_url&&<div style={{padding:"10px 16px",background:"#f8f9fa",borderBottom:"1px solid #e9ecef",flexShrink:0}}>
+        <AudioPlayer key={`a-${pageIdx}-${page.audio_url}`} controlRef={audioCtl} url={page.audio_url} name={page.audio_name||`${title} — ${pageLabel(page,pageIdx)}`}/>
+      </div>}
+      <div onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} style={{flex:1,minHeight:0,display:"flex",flexDirection:"column",background:"white"}}>
+        {page.pdf_url
+          ?<PdfCanvasDocument key={`${pageIdx}-${page.pdf_url}`} url={page.pdf_url} title={`${title} — ${pageLabel(page,pageIdx)}`}
+            annotations={page.annotations||null} canAnnotate={canAnnotate&&!!onSavePageAnnotations}
+            onSaveAnnotations={onSavePageAnnotations?(ann=>onSavePageAnnotations(pageIdx,ann)):null}
+            onAnnotatingChange={setAnnotating}/>
+          :<div style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",color:C.midGray,fontFamily:"Raleway,sans-serif",fontSize:14,padding:20,textAlign:"center"}}>{page.audio_url?"🎵 Audio only — no PDF for this page":"No PDF for this page"}</div>}
+      </div>
+      <div style={{padding:"10px 12px",borderTop:"1px solid #e9ecef",background:"#fafbfc",display:"flex",alignItems:"center",justifyContent:"center",gap:8,flexShrink:0}}>
+        {total>1&&<button onClick={goPrev} disabled={pageIdx===0||annotating} aria-label="Previous page" style={arrow(pageIdx===0||annotating)}>‹</button>}
+        <div style={{display:"flex",gap:6,overflowX:"auto",padding:"2px",maxWidth:"100%"}}>
+          {pages.map((pg,i)=><button key={pg.id||i} onClick={()=>{if(!annotating)setPageIdx(i);}} title={pageLabel(pg,i)} aria-label={pageLabel(pg,i)} style={bubble(i)}>{i+1}</button>)}
+        </div>
+        {total>1&&<button onClick={goNext} disabled={pageIdx===total-1||annotating} aria-label="Next page" style={arrow(pageIdx===total-1||annotating)}>›</button>}
+      </div>
     </div>
     {askNotes&&<div onClick={()=>setAskNotes(null)} style={{position:"fixed",inset:0,background:"rgba(10,30,60,0.6)",zIndex:3100,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
       <div onClick={e=>e.stopPropagation()} style={{background:"white",borderRadius:14,padding:"22px 24px",maxWidth:340,width:"100%",textAlign:"center",boxShadow:"0 20px 60px rgba(0,0,0,0.35)",fontFamily:"Raleway,sans-serif"}}>
@@ -1984,9 +2024,8 @@ function DefaultMediaControlPanel({prayers,partLabels,defaultMediaMap,onSetDefau
               <div><strong style={{fontFamily:"Raleway,sans-serif",color:C.navy,fontSize:15}}>{item.name}</strong>{item.page&&<span style={{color:C.midGray,fontSize:12,marginLeft:6}}>p.{item.page}</span>}<div style={{display:"inline-block",fontSize:10,color:"white",background:border,borderRadius:20,padding:"2px 8px",marginLeft:8,fontFamily:"Raleway,sans-serif",fontWeight:"800"}}>{partLabels[item.part]||`Section ${item.part}`}</div></div>
             </div>
             <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(220px,1fr))",gap:14}}>
-              <div><div style={LS}>Default PDF</div><PdfUploadControl label="Default PDF" value={dm.pdf} name={dm.pdf_name} onUploaded={(url,label)=>applyDefault(item,{pdf:url,pdf_name:label})} onRemove={()=>applyDefault(item,{pdf:null,pdf_name:null})}/></div>
-              <div><div style={LS}>Lower Voice Audio</div><AudioUploadControl label="Lower Voice Audio" value={dm.audio_lower_url||dm.audio} name={dm.audio_lower_name||dm.audio_name} onUploaded={(url,label)=>applyDefault(item,{audio_lower_url:url,audio_lower_name:label,audio:url,audio_name:label})} onRemove={()=>applyDefault(item,{audio_lower_url:null,audio_lower_name:null,audio:null,audio_name:null})}/></div>
-              <div><div style={LS}>Higher Voice Audio</div><AudioUploadControl label="Higher Voice Audio" value={dm.audio_higher_url} name={dm.audio_higher_name} onUploaded={(url,label)=>applyDefault(item,{audio_higher_url:url,audio_higher_name:label})} onRemove={()=>applyDefault(item,{audio_higher_url:null,audio_higher_name:null})}/></div>
+              <div><div style={LS}>Whole-prayer audio — lower voice</div><AudioUploadControl label="Lower Voice Audio" value={dm.audio_lower_url||dm.audio} name={dm.audio_lower_name||dm.audio_name} onUploaded={(url,label)=>applyDefault(item,{audio_lower_url:url,audio_lower_name:label,audio:url,audio_name:label})} onRemove={()=>applyDefault(item,{audio_lower_url:null,audio_lower_name:null,audio:null,audio_name:null})}/></div>
+              <div><div style={LS}>Whole-prayer audio — higher voice</div><AudioUploadControl label="Higher Voice Audio" value={dm.audio_higher_url} name={dm.audio_higher_name} onUploaded={(url,label)=>applyDefault(item,{audio_higher_url:url,audio_higher_name:label})} onRemove={()=>applyDefault(item,{audio_higher_url:null,audio_higher_name:null})}/></div>
             </div>
             <DefaultPagesSection dm={dm} item={item} applyDefault={applyDefault}/>
           </div>;
@@ -2706,14 +2745,16 @@ function PrayerRow({prayer,role,isLead=true,instructorUser=null,onStatusChange,o
   const effectivePages=resolvePages(prayer.pages,defaultMedia&&defaultMedia.pages,voiceTrack);
   // Page notes live on the learner's own page list; a card using Default Media pages gets its own list (labels only, media still from Default Media).
   async function savePageAnnotations(idx,ann){
-    const own=(prayer.pages&&prayer.pages.length)
-      ?prayer.pages
-      :((defaultMedia&&defaultMedia.pages)||[]).map(dp=>({id:dp.id||genId(),label:dp.label,status:prayer.status||"Not Started"}));
+    let own,extra={};
+    if(prayer.pages&&prayer.pages.length)own=prayer.pages;
+    else if(prayer.pdf){own=[{id:genId(),label:"Page 1",status:prayer.status||"Not Started",pdf_url:prayer.pdf,pdf_name:prayer.pdf_name||null}];extra={pdf:null,pdf_name:null};}
+    else own=dmPagesOf(defaultMedia).map(dp=>({id:(dp.id&&!dp.legacy)?dp.id:genId(),label:dp.label||"Page 1",status:prayer.status||"Not Started"}));
+    if(!own.length)own=[{id:genId(),label:"Page 1",status:prayer.status||"Not Started"}];
     const next=own.map((p,i)=>i===idx?{...p,annotations:ann}:p);
-    await onLinkUpdate(prayer.id,{pages:next});
+    await onLinkUpdate(prayer.id,{pages:next,...extra});
   }
-  const hasMultiPage=effectivePages.length>1;
-  const hasPdf=!!effectivePdf||hasMultiPage;const hasAudio=!!effectiveAudio;
+  const viewerPages=viewerPagesFor(prayer,defaultMedia,voiceTrack);
+  const hasMedia=viewerPages.length>0;
 
   const chatContainerRef=useRef(null);
   useEffect(()=>{
@@ -2733,9 +2774,7 @@ function PrayerRow({prayer,role,isLead=true,instructorUser=null,onStatusChange,o
   }
 
   if(hidden&&role==="instructor") return <>
-    {showMultiPage&&hasMultiPage&&<MultiPageViewer pages={effectivePages} title={prayer.name} onClose={()=>setShowMultiPage(false)} canAnnotate={role==="instructor"} onSavePageAnnotations={savePageAnnotations}/>}
-    {showMedia==="pdf"&&effectivePdf&&<PdfModal url={effectivePdf} name={effectivePdfName} title={prayer.name} audioUrl={effectiveAudio} audioName={effectiveAudioName} onClose={()=>setShowMedia(null)} annotations={prayer.annotations||null} canAnnotate={role==="instructor"} onSaveAnnotations={ann=>onLinkUpdate(prayer.id,{annotations:ann})}/>} 
-    {showMedia==="audio"&&effectiveAudio&&!effectivePdf&&<AudioOnlyModal url={effectiveAudio} name={effectiveAudioName} onClose={()=>setShowMedia(null)}/>} 
+    {showMultiPage&&hasMedia&&<MultiPageViewer pages={viewerPages} title={prayer.name} onClose={()=>setShowMultiPage(false)} canAnnotate={role==="instructor"} onSavePageAnnotations={savePageAnnotations}/>}
     <div style={{background:"white",borderRadius:10,borderLeft:`4px solid ${C.midGray}`,boxShadow:"0 1px 6px rgba(0,0,0,0.05)",marginBottom:8,opacity:0.82,padding:isMobile?"8px 12px":"9px 14px",paddingLeft:isMobile?70:76,display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,position:"relative"}}>
       <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",minWidth:0}}>
         <span style={{fontFamily:"Raleway,sans-serif",fontWeight:"800",color:C.navy,fontSize:isMobile?13:14,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{prayer.name}</span>
@@ -2751,9 +2790,7 @@ function PrayerRow({prayer,role,isLead=true,instructorUser=null,onStatusChange,o
     : "white";
   const isNotStarted = (role==="learner"||role==="parent") && prayer.status==="Not Started";
   return <>
-    {showMultiPage&&hasMultiPage&&<MultiPageViewer pages={effectivePages} title={prayer.name} onClose={()=>setShowMultiPage(false)} canAnnotate={role==="instructor"} onSavePageAnnotations={savePageAnnotations}/>}
-    {showMedia==="pdf"&&effectivePdf&&<PdfModal url={effectivePdf} name={effectivePdfName} title={prayer.name} audioUrl={effectiveAudio} audioName={effectiveAudioName} onClose={()=>setShowMedia(null)} annotations={prayer.annotations||null} canAnnotate={role==="instructor"} onSaveAnnotations={ann=>onLinkUpdate(prayer.id,{annotations:ann})}/>} 
-    {showMedia==="audio"&&effectiveAudio&&!effectivePdf&&<AudioOnlyModal url={effectiveAudio} name={effectiveAudioName} onClose={()=>setShowMedia(null)}/>} 
+    {showMultiPage&&hasMedia&&<MultiPageViewer pages={viewerPages} title={prayer.name} onClose={()=>setShowMultiPage(false)} canAnnotate={role==="instructor"} onSavePageAnnotations={savePageAnnotations}/>}
     <div
       onDragOver={reorder?(e=>{e.preventDefault();e.dataTransfer.dropEffect="move";reorder.onOver();}):undefined}
       onDrop={reorder?(e=>{e.preventDefault();reorder.onDrop();}):undefined}
@@ -2784,17 +2821,11 @@ function PrayerRow({prayer,role,isLead=true,instructorUser=null,onStatusChange,o
 
           </div>
           <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
-            {hasPdf
-              ?<span data-tut="tut-view-media">{hasMultiPage
-                ?<button onClick={()=>setShowMultiPage(true)} style={{padding:"4px 12px",borderRadius:6,border:`1.5px solid ${C.blue}`,background:C.lightBlue,color:C.blue,fontSize:12,cursor:"pointer",fontWeight:"700",fontFamily:"Raleway,sans-serif"}}>📄 View Pages ({effectivePages.length})</button>
-                :<button onClick={()=>setShowMedia("pdf")} style={{padding:"4px 12px",borderRadius:6,border:`1.5px solid ${C.blue}`,background:C.lightBlue,color:C.blue,fontSize:12,cursor:"pointer",fontWeight:"700",fontFamily:"Raleway,sans-serif"}}>📄 View Page & Audio</button>}
-              </span>
-              :(hasAudio&&role!=="instructor")?null:<span style={{fontSize:11,color:"#ccc",fontStyle:"italic"}}>No PDF</span>}
+            {hasMedia
+              ?<span data-tut="tut-view-media"><button onClick={()=>setShowMultiPage(true)} style={{padding:"4px 12px",borderRadius:6,border:`1.5px solid ${C.blue}`,background:C.lightBlue,color:C.blue,fontSize:12,cursor:"pointer",fontWeight:"700",fontFamily:"Raleway,sans-serif"}}>📄 View</button></span>
+              :(role==="instructor"?<span style={{fontSize:11,color:"#ccc",fontStyle:"italic"}}>No media</span>:null)}
             {role==="instructor"&&isLead&&<button onClick={()=>setMediaOpen(e=>!e)} style={{background:"none",border:"none",color:C.blue,cursor:"pointer",fontSize:11,textDecoration:"underline",fontFamily:"Raleway,sans-serif",padding:"2px 4px",fontWeight:"700"}}>{mediaOpen?"Hide Edit Media":"Edit Media"}</button>}
             {onDelete&&<button onClick={()=>onDelete(prayer.id,prayer.name)} style={{background:"none",border:"none",color:C.red,cursor:"pointer",fontSize:11,textDecoration:"underline",fontFamily:"Raleway,sans-serif",padding:"2px 4px",fontWeight:"700"}}>Delete</button>}
-            {hasAudio&&!hasPdf
-              ?<button onClick={()=>setShowMedia("audio")} style={{padding:"4px 12px",borderRadius:6,border:`1.5px solid ${C.green}`,background:"#f0faf0",color:C.darkGreen,fontSize:12,cursor:"pointer",fontWeight:"700",fontFamily:"Raleway,sans-serif"}}>🎵 Play Audio</button>
-              :null}
             {role==="learner"&&!simplified&&prayer.last_reviewed&&<span style={{fontSize:11,color:C.midGray,fontFamily:"Raleway,sans-serif"}}>Last reviewed: {prayer.last_reviewed}</span>}
           </div>
         </div>
@@ -2808,11 +2839,11 @@ function PrayerRow({prayer,role,isLead=true,instructorUser=null,onStatusChange,o
       </div>}
       {pageStatusOpen&&role==="instructor"&&<PageStatusPanel prayer={prayer} onLinkUpdate={onLinkUpdate} onDing={onDing} canEditStatus={isLead}/>}
       {mediaOpen&&role==="instructor"&&<div style={{borderTop:"1px solid #f0f2f5",padding:"16px 18px",background:"#fafbfc",display:"flex",flexDirection:"column",gap:14}}>
-        {/* Single media (used when pages.length <= 1) */}
-        {(!prayer.pages||prayer.pages.length<=1)&&<div style={{display:"flex",flexWrap:"wrap",gap:20,background:"white",border:"1px solid #e9ecef",borderRadius:10,padding:"14px 16px"}}>
-          <div><div style={LS}>PDF Override</div><PdfUploadControl label="Learner PDF" value={prayer.pdf} name={prayer.pdf_name} onUploaded={(url,label)=>onLinkUpdate(prayer.id,{pdf:url,pdf_name:label})} onRemove={()=>onLinkUpdate(prayer.id,{pdf:null,pdf_name:null})}/></div>
-          <div><div style={LS}>Audio Override</div><AudioUploadControl label="Learner Audio" value={prayer.audio} name={prayer.audio_name} onUploaded={(url,label)=>onLinkUpdate(prayer.id,{audio:url,audio_name:label})} onRemove={()=>onLinkUpdate(prayer.id,{audio:null,audio_name:null})}/></div>
-        </div>}
+        {/* Whole-prayer audio: plays on any page without its own audio */}
+        <div style={{display:"flex",flexWrap:"wrap",gap:20,background:"white",border:"1px solid #e9ecef",borderRadius:10,padding:"14px 16px"}}>
+          <div><div style={LS}>Whole-prayer audio (this learner)</div><AudioUploadControl label="Whole-prayer audio" value={prayer.audio} name={prayer.audio_name} onUploaded={(url,label)=>onLinkUpdate(prayer.id,{audio:url,audio_name:label})} onRemove={()=>onLinkUpdate(prayer.id,{audio:null,audio_name:null})}/>
+            <div style={{fontSize:11,color:C.midGray,fontFamily:"Raleway,sans-serif",marginTop:4}}>Plays on any page without its own audio.</div></div>
+        </div>
         {/* Multi-page editor */}
         <MultiPageEditor prayer={prayer} onLinkUpdate={onLinkUpdate}/>
       </div>}
@@ -2921,18 +2952,7 @@ function PagesEditor({pages,onSave,onSinglePage}) {
     try{
       const parts=await splitPdfIntoPages(file);
       if(parts.length===0)throw new Error("No pages found in this PDF.");
-      if(parts.length===1){
-        if(onSinglePage){
-          setProgress("Uploading…");
-          const url=await uploadPdfToStorage(file);
-          await onSinglePage(url,file.name);
-          alert("This PDF has only one page, so it was saved as the regular single PDF.");
-        } else {
-          alert("This PDF has only one page — use the single PDF upload instead.");
-        }
-        return;
-      }
-      if(list.length>0&&!window.confirm(`Replace the ${list.length} existing page${list.length!==1?"s":""} with ${parts.length} new pages? Audio already attached to each page number is kept.`))return;
+      if(list.length>0&&!window.confirm(`Replace the ${list.length} existing page${list.length!==1?"s":""} with ${parts.length} new page${parts.length!==1?"s":""}? Audio already attached to each page number is kept.`))return;
       const next=[];
       for(let i=0;i<parts.length;i++){
         setProgress(`Uploading page ${i+1} of ${parts.length}…`);
@@ -2975,37 +2995,42 @@ function PagesEditor({pages,onSave,onSinglePage}) {
 }
 
 function MultiPageEditor({prayer,onLinkUpdate}) {
-  const count=(prayer.pages||[]).length;
-  // Closed when pages exist, open when empty (keeps Upload & Split one click away)
+  const pages=cardPagesOf(prayer);
+  const isLegacy=!!(pages[0]&&pages[0].legacy);
+  const count=pages.length;
   const [open,setOpen]=useState(()=>count===0);
+  async function save(next){
+    const clean=next.map(({legacy,...p})=>({...p,id:(p.id&&!String(p.id).startsWith("legacy-"))?p.id:genId()}));
+    await onLinkUpdate(prayer.id,{pages:clean,...(isLegacy||prayer.pdf?{pdf:null,pdf_name:null}:{})});
+  }
   return <div style={{background:"white",border:"1px solid #e9ecef",borderRadius:10,padding:"12px 16px"}}>
     <button onClick={()=>setOpen(o=>!o)} style={{background:"none",border:"none",padding:0,cursor:"pointer",fontFamily:"Raleway,sans-serif",fontWeight:"700",fontSize:13,color:C.navy}}>
       {open?"▲":"▼"} Multi-Page Media{count?` (${count} page${count!==1?"s":""})`:""}
     </button>
     {open&&<div style={{marginTop:10}}>
-      <PagesEditor
-        pages={prayer.pages||[]}
-        onSave={next=>onLinkUpdate(prayer.id,{pages:next})}
-        onSinglePage={(url,name)=>onLinkUpdate(prayer.id,{pdf:url,pdf_name:name})}
-      />
+      {isLegacy&&<div style={{fontSize:11,color:C.midGray,fontFamily:"Raleway,sans-serif",marginBottom:8,fontStyle:"italic"}}>This card's earlier single PDF is shown as Page 1. It moves into the page list the first time a change is saved.</div>}
+      <PagesEditor pages={pages} onSave={save}/>
     </div>}
   </div>;
 }
 
 // Collapsible multi-page section inside a Default Media card (own component so its state is not inside a .map)
 function DefaultPagesSection({dm,item,applyDefault}) {
-  const [open,setOpen]=useState(false);
-  const count=(dm.pages||[]).length;
+  const pages=dmPagesOf(dm);
+  const isLegacy=!!(pages[0]&&pages[0].legacy);
+  const count=pages.length;
+  const [open,setOpen]=useState(count===0);
+  async function save(next){
+    const clean=next.map(({legacy,...p})=>({...p,id:(p.id&&!String(p.id).startsWith("legacy-"))?p.id:genId()}));
+    await applyDefault(item,{pages:clean,...(isLegacy||dm.pdf?{pdf:null,pdf_name:null}:{})});
+  }
   return <div style={{marginTop:12,paddingTop:10,borderTop:"1px dashed #dee2e6"}}>
     <button onClick={()=>setOpen(o=>!o)} style={{background:"none",border:"none",padding:0,cursor:"pointer",fontFamily:"Raleway,sans-serif",fontWeight:"700",fontSize:12,color:C.navy}}>
       {open?"▲":"▼"} Multi-Page Media{count?` (${count} page${count!==1?"s":""})`:""}
     </button>
     {open&&<div style={{marginTop:10}}>
-      <PagesEditor
-        pages={dm.pages||[]}
-        onSave={next=>applyDefault(item,{pages:next})}
-        onSinglePage={(url,name)=>applyDefault(item,{pdf:url,pdf_name:name})}
-      />
+      {isLegacy&&<div style={{fontSize:11,color:C.midGray,fontFamily:"Raleway,sans-serif",marginBottom:8,fontStyle:"italic"}}>The earlier default PDF is shown as Page 1. It moves into the page list the first time a change is saved.</div>}
+      <PagesEditor pages={pages} onSave={save}/>
     </div>}
   </div>;
 }
@@ -3459,7 +3484,7 @@ function AssignmentRow({a, role, isLead=true, learner, hasEmails, onToggle, onRe
           </div>
           {linked.length>0&&<div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:8,opacity:a.done?0.55:1}}>
             {linked.map(x=>{
-              const hasMedia=!!(x.pdf||x.audio||(x.pages&&x.pages.some(pg=>pg.pdf_url||pg.audio_url)));
+              const hasMedia=!!(x.viewerPages&&x.viewerPages.length);
               const dot=STATUS_COLORS[x.status]||STATUS_COLORS["Not Started"];
               const label=<><span aria-hidden="true" style={{width:8,height:8,borderRadius:"50%",background:dot,flexShrink:0}}/>{x.name}{x.page!=null&&x.page!==""?<span style={{color:C.midGray,fontWeight:"600"}}>p. {x.page}</span>:null}</>;
               const base={display:"inline-flex",alignItems:"center",gap:6,padding:"3px 10px",borderRadius:20,border:`1.5px solid ${hasMedia?C.blue+"66":"#dee2e6"}`,background:hasMedia?C.lightBlue:"white",color:C.navy,fontFamily:"Raleway,sans-serif",fontSize:11,fontWeight:"700"};
@@ -3595,7 +3620,8 @@ function Assignments({learnerId,role,learner,isLead=true}) {
         info[p.id]={id:p.id,name:p.name,status:p.status||"Not Started",page:p.page,part:Number(p.part)||0,order:p.sort_order??0,
           pdf:p.pdf||dm.pdf||null,pdfName:p.pdf_name||dm.pdf_name||null,
           audio:p.audio||da.url||null,audioName:p.audio_name||da.name||null,
-          pages:resolvePages(p.pages,dm.pages,voice),annotations:p.annotations||null};
+          pages:resolvePages(p.pages,dm.pages,voice),annotations:p.annotations||null,
+          viewerPages:viewerPagesFor(p,dm,voice)};
       });
       setPrayerInfo(info);
     }catch(e){console.error("Could not load linked prayers:",e);}
@@ -3655,11 +3681,7 @@ function Assignments({learnerId,role,learner,isLead=true}) {
 
   return <div>
     {confirmId&&<ConfirmModal message="Delete this assignment?" onConfirm={()=>{remove(confirmId);setConfirmId(null);}} onCancel={()=>setConfirmId(null)}/>}
-    {openLinked&&(openLinked.pages&&openLinked.pages.length>1
-      ?<MultiPageViewer pages={openLinked.pages} title={openLinked.name} onClose={()=>setOpenLinked(null)}/>
-      :openLinked.pdf
-        ?<PdfModal url={openLinked.pdf} name={openLinked.pdfName} title={openLinked.name} audioUrl={openLinked.audio} audioName={openLinked.audioName} annotations={openLinked.annotations} onClose={()=>setOpenLinked(null)}/>
-        :<AudioOnlyModal url={openLinked.audio} name={openLinked.audioName||openLinked.name} onClose={()=>setOpenLinked(null)}/>)}
+    {openLinked&&<MultiPageViewer pages={openLinked.viewerPages||[]} title={openLinked.name} onClose={()=>setOpenLinked(null)}/>}
     <h3 style={{fontFamily:"Raleway,sans-serif",fontWeight:"800",color:C.navy,margin:"0 0 16px"}}>Assignments</h3>
     {role==="instructor"&&isLead&&<div style={{background:"white",borderRadius:14,padding:"20px",marginBottom:20,boxShadow:"0 2px 10px rgba(0,0,0,0.06)"}}>
       <div style={{display:"grid",gridTemplateColumns:isMobile?"1fr":"160px 1fr",gap:10,marginBottom:10}}>
@@ -3778,6 +3800,7 @@ function SmartReview({learnerId}) {
     (rows||[]).filter(p=>!p.hidden_from_learner&&!isInHiddenSection(p,learnerRow)).forEach(p=>{
       const dm=defaults[dmKey(p.name,p.part)]||{};
       const rPages=resolvePages(p.pages,dm.pages,voiceTrack);
+      const vPages=viewerPagesFor(p,dm,voiceTrack);
       const selectedDefaultAudio=getDefaultAudioForVoice(dm,voiceTrack);
       const multiPage=p.pages&&p.pages.length>1;
       if(multiPage){
@@ -3799,6 +3822,7 @@ function SmartReview({learnerId}) {
             effective_audio:(rPages[pgIdx]||{}).audio_url||null,
             effective_audio_name:(rPages[pgIdx]||{}).audio_name||`${p.name} — ${pageLabel(pg,pgIdx)}`,
             annotations:pg.annotations||null,
+            viewer_pages:vPages[pgIdx]?[vPages[pgIdx]]:[],
             has_default_pdf:false,has_default_audio:false,
             sr_ease:pg.sr_ease,sr_reps:pg.sr_reps,sr_interval:pg.sr_interval,sr_due:pg.sr_due,
             is_assigned:activeLinked.has(p.id),
@@ -3814,6 +3838,7 @@ function SmartReview({learnerId}) {
           effective_pdf_name:p.pdf_name||dm.pdf_name||null,
           effective_audio:p.audio||selectedDefaultAudio.url||null,
           effective_audio_name:p.audio_name||selectedDefaultAudio.name||null,
+          viewer_pages:vPages,
           has_default_pdf:!p.pdf&&!!dm.pdf,
           has_default_audio:!p.audio&&!!selectedDefaultAudio.url,
           is_assigned:activeLinked.has(p.id),
@@ -3905,10 +3930,11 @@ function SmartReview({learnerId}) {
   const days=daysSince(current.last_reviewed);
   const effectivePdf=current.effective_pdf||current.pdf||null;const effectivePdfName=current.effective_pdf_name||current.pdf_name||current.name;
   const effectiveAudio=current.effective_audio||current.audio||null;const effectiveAudioName=current.effective_audio_name||current.audio_name||current.name;
-  const hasPdf=!!effectivePdf;const hasAudio=!!effectiveAudio;
+  const reviewPages=current.viewer_pages||[];
+  const hasPdf=reviewPages.length>0;const hasAudio=!!effectiveAudio;
 
   return <div>
-    {showPdfModal&&hasPdf&&<PdfModal url={effectivePdf} name={effectivePdfName} title={current.name} audioUrl={effectiveAudio} audioName={effectiveAudioName} onClose={()=>setShowPdfModal(false)} annotations={current.annotations||null}/>}
+    {showPdfModal&&hasPdf&&<MultiPageViewer pages={reviewPages} title={current.name} onClose={()=>setShowPdfModal(false)}/>}
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
       <h3 style={{margin:0,fontFamily:"Raleway,sans-serif",fontWeight:"800",color:C.navy,fontSize:18}}>🧠 Smart Review</h3>
       <span style={{color:C.midGray,fontSize:13,fontFamily:"Raleway,sans-serif"}}>{idx+1} / {total}</span>
@@ -3926,7 +3952,7 @@ function SmartReview({learnerId}) {
           {days!==null&&<span style={{fontSize:12,color:C.midGray,border:"1px solid #e9ecef",borderRadius:20,padding:"3px 10px",fontFamily:"Raleway,sans-serif"}}>{days===0?"Reviewed today":`${days}d ago`}</span>}
         </div>
         <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:8}}>
-          {hasPdf&&<button onClick={()=>setShowPdfModal(true)} style={{padding:"6px 14px",borderRadius:6,border:`1.5px solid ${C.blue}`,background:C.lightBlue,color:C.blue,fontSize:13,cursor:"pointer",fontWeight:"700",fontFamily:"Raleway,sans-serif"}}>📄 View Page & Audio</button>}
+          {hasPdf&&<button onClick={()=>setShowPdfModal(true)} style={{padding:"6px 14px",borderRadius:6,border:`1.5px solid ${C.blue}`,background:C.lightBlue,color:C.blue,fontSize:13,cursor:"pointer",fontWeight:"700",fontFamily:"Raleway,sans-serif"}}>📄 View</button>}
         </div>
       </div>
     </div>
