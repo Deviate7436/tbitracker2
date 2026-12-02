@@ -3590,7 +3590,7 @@ function Assignments({learnerId,role,learner,isLead=true}) {
       const [rows,dmRows,lr]=await Promise.all([DB.getPrayers(learnerId),DB.getDefaultMedia().catch(()=>[]),DB.getLearner(learnerId).catch(()=>null)]);
       const lrow=Array.isArray(lr)?lr[0]:lr;
       const voice=(lrow&&lrow.voice_track)||"lower";
-      const dmMap={};(dmRows||[]).forEach(d=>{dmMap[dmKey(d.prayer_name,d.part)]=d;});
+      const dmMap={};(dmRows||[]).forEach(d=>{dmMap[dmKeyOf(d.prayer_name,d.part)]=d;});
       const info={};
       (rows||[]).filter(p=>!p.hidden_from_learner&&!isInHiddenSection(p,lrow)).forEach(p=>{
         const dm=lookupDefaultMedia(dmMap,p.name,p.part)||{};
