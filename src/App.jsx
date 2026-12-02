@@ -1150,14 +1150,11 @@ function playDingViaElement() {
   return (r&&r.then)?r:Promise.resolve();
 }
 function playDingSound() {
-  const ctx=getSoundCtx(false);
-  // Web Audio only when already unmuted and decoded
-  if(ctx&&ctx.state==="running"&&DING_BUFFER){
-    try{playBuffer(DING_BUFFER);return;}catch(e){}
-  }
-  // Otherwise the <audio> element, which the click itself unlocks
-  wakeSoundCtx();
+  // Always the <audio> element first: browsers allow it straight from the click, and it
+  // does not depend on a just-started Web Audio engine (Firefox can drop its first sound).
+  // Web Audio is only the fallback if the element refuses to play.
   playDingViaElement().catch(()=>{
+    wakeSoundCtx();
     const c=getSoundCtx(true);if(!c)return;
     const go=()=>{try{DING_BUFFER?playBuffer(DING_BUFFER):playChime();}catch(e){playChime();}};
     if(c.state==="running")go();
