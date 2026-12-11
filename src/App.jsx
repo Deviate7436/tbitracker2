@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from "react";
+import { HebrewCalendar, HDate, flags } from "@hebcal/core";
 import { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, Header, AlignmentType, WidthType, BorderStyle, ShadingType, VerticalAlign, LevelFormat } from "docx";
 
 // ── Logo ───────────────────────────────────────────────────────────────────
@@ -1734,8 +1735,9 @@ function MultiPageViewer({pages,title,onClose,canAnnotate=false,onSavePageAnnota
     setAskNotes(null);setDlBusy(scope);
     try{
       if(scope==="page"){
-        const bytes=await pagePdfBytes(page,withNotes);
-        saveBytesAs(bytes,`${safeFileName(`${title} — ${pageLabel(page,pageIdx)}`)}${withNotes?" (annotated)":""}.pdf`);
+        const fname=`${safeFileName(total>1?`${title} — ${pageLabel(page,pageIdx)}`:title)}${withNotes?" (annotated)":""}.pdf`;
+        if(withNotes){saveBytesAs(await pagePdfBytes(page,true),fname);}
+        else{await downloadFromUrl(page.pdf_url,fname,"application/pdf");}
       } else {
         const bytes=await combinePagesPdf(pages,withNotes);
         saveBytesAs(bytes,`${safeFileName(title)}${withNotes?" (annotated)":""}.pdf`);
@@ -1782,9 +1784,6 @@ function MultiPageViewer({pages,title,onClose,canAnnotate=false,onSavePageAnnota
     <div style={{width:"100%",maxWidth:isMobile?"100%":860,height:isMobile?"96vh":"88vh",background:"white",borderRadius:isMobile?12:16,overflow:"hidden",boxShadow:"0 24px 80px rgba(0,0,0,0.5)",display:"flex",flexDirection:"column"}}>
       <div style={{display:"flex",alignItems:"center",gap:8,padding:isMobile?"10px 12px":"12px 18px",background:C.navy,flexShrink:0,flexWrap:"wrap"}}>
         <span style={{color:"white",fontFamily:"Raleway,sans-serif",fontWeight:"700",fontSize:15,flex:"1 1 160px",minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>📄 {title}{total>1?<span style={{fontWeight:"600",fontSize:12,color:"rgba(255,255,255,0.7)",marginLeft:8}}>{pageLabel(page,pageIdx)} · {pageIdx+1} of {total}</span>:null}</span>
-        {page.pdf_url&&<button onClick={()=>startDownload("page")} disabled={!!dlBusy} title="Download this page's PDF" style={dlBtn}>{dlBusy==="page"?"Preparing…":(total>1?"⬇ This page":"⬇ PDF")}</button>}
-        {pagesWithPdf.length>1&&<button onClick={()=>startDownload("all")} disabled={!!dlBusy} title="Download all pages as one PDF" style={{...dlBtn,background:C.gold,color:C.navy,fontWeight:"800"}}>{dlBusy==="all"?"Preparing…":"⬇ All pages"}</button>}
-        {page.audio_url&&<button onClick={()=>downloadAudioAsMp3(page.audio_url,page.audio_name||`${title} — ${pageLabel(page,pageIdx)}`).catch(()=>alert("Could not download the audio."))} title="Download audio (MP3)" style={dlBtn}>⬇ Audio</button>}
         <button onClick={requestClose} aria-label="Close" style={{background:"none",border:"none",color:"white",fontSize:24,cursor:"pointer",lineHeight:1,flexShrink:0}}>✕</button>
       </div>
       {page.audio_url&&<div style={{padding:"10px 16px",background:"#f8f9fa",borderBottom:"1px solid #e9ecef",flexShrink:0}}>
@@ -1798,7 +1797,11 @@ function MultiPageViewer({pages,title,onClose,canAnnotate=false,onSavePageAnnota
             onAnnotatingChange={setAnnotating}/>
           :<div style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",color:C.midGray,fontFamily:"Raleway,sans-serif",fontSize:14,padding:20,textAlign:"center"}}>{page.audio_url?"🎵 Audio only — no PDF for this page":"No PDF for this page"}</div>}
       </div>
-      <div style={{padding:"10px 12px",borderTop:"1px solid #e9ecef",background:"#fafbfc",display:"flex",alignItems:"center",justifyContent:"center",gap:8,flexShrink:0}}>
+      <div style={{position:"relative",padding:"10px 64px",borderTop:"1px solid #e9ecef",background:"#fafbfc",display:"flex",alignItems:"center",justifyContent:"center",gap:8,flexShrink:0}}>
+        {page.pdf_url&&<div style={{position:"absolute",right:28,top:"50%",transform:"translateY(-50%)",display:"flex",alignItems:"center"}}>
+          {dlBusy?<span style={{fontSize:11,color:C.midGray,fontFamily:"Raleway,sans-serif"}}>…</span>
+            :<DownloadIconButton onClick={()=>startDownload("page")} title="Download PDF" color={C.blue}/>}
+        </div>}
         {total>1&&<button onClick={goPrev} disabled={pageIdx===0||annotating} aria-label="Previous page" style={arrow(pageIdx===0||annotating)}>‹</button>}
         <div style={{display:"flex",gap:6,overflowX:"auto",padding:"2px",maxWidth:"100%"}}>
           {pages.map((pg,i)=><button key={pg.id||i} onClick={()=>{if(!annotating)setPageIdx(i);}} title={pageLabel(pg,i)} aria-label={pageLabel(pg,i)} style={bubble(i)}>{i+1}</button>)}
@@ -1993,9 +1996,12 @@ function DefaultMediaControlPanel({prayers,partLabels,defaultMediaMap,onSetDefau
   const unique=[];const seen=new Set();
   (prayers||[]).filter(p=>!isRetiredPrayer(p)).forEach(p=>{
     const key=dmKey(p.name,p.part);
-    if(!seen.has(key)){seen.add(key);unique.push({name:p.name,part:p.part,page:p.page});}
+    if(!seen.has(key)){seen.add(key);unique.push({name:p.name,part:p.part,page:p.page,order:p.sort_order??0});}
   });
-  unique.sort((a,b)=>(a.part-b.part)||(pageSortVal(a.page)-pageSortVal(b.page))||a.name.localeCompare(b.name));
+  unique.sort((a,b)=>(a.part-b.part)||(a.order-b.order)||(pageSortVal(a.page)-pageSortVal(b.page))||a.name.localeCompare(b.name));
+  const dmParts=[...new Set(unique.map(u=>Number(u.part)))];
+  const [openParts,setOpenParts]=useState({});
+  const hasMediaDm=dm=>!!(dm&&((Array.isArray(dm.pages)&&dm.pages.length)||dm.pdf||dm.audio||dm.audio_lower_url||dm.audio_higher_url));
   async function applyDefault(item,patch){
     const dm=defaultMediaMap[dmKey(item.name,item.part)]||{};
     const row={id:dm.id||genId(),prayer_name:item.name,...dm,...patch,part:dmCanonPart(item.name,item.part)};
@@ -2012,22 +2018,36 @@ function DefaultMediaControlPanel({prayers,partLabels,defaultMediaMap,onSetDefau
       <span style={{color:C.midGray,fontSize:18}}>{open?"▲":"▼"}</span>
     </button>
     {open&&<div style={{padding:"14px 20px 20px",borderTop:"1px solid #f0f2f5"}}>
-      {unique.length===0?<p style={{color:C.midGray,fontStyle:"italic",fontSize:13,fontFamily:"Raleway,sans-serif"}}>No prayers yet.</p>:<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(280px,1fr))",gap:12}}>
-        {unique.map((item,idx)=>{
-          const dm=defaultMediaMap[dmKey(item.name,item.part)]||{};
+      {unique.length===0?<p style={{color:C.midGray,fontStyle:"italic",fontSize:13,fontFamily:"Raleway,sans-serif"}}>No prayers yet.</p>:<div style={{display:"flex",flexDirection:"column",gap:10}}>
+        {dmParts.map((part,pi)=>{
+          const items=unique.filter(u=>Number(u.part)===part);
+          const withMedia=items.filter(it=>hasMediaDm(defaultMediaMap[dmKey(it.name,it.part)])).length;
           const accents=[C.lightBlue,"#fff6e8","#f0faf0","#f7f0ff","#fff2f2"];
           const borders=[C.blue,"#f2a541",C.green,C.purple,C.red];
-          const bg=accents[idx%accents.length];
-          const border=borders[idx%borders.length];
-          return <div key={dmKey(item.name,item.part)} style={{background:bg,borderRadius:12,padding:"14px 16px",border:`1px solid ${border}55`,borderLeft:`6px solid ${border}`,boxShadow:"0 1px 6px rgba(0,0,0,0.05)"}}>
+          const bg=accents[pi%accents.length];
+          const border=borders[pi%borders.length];
+          const isOpen=!!openParts[part];
+          return <div key={part} style={{border:`1px solid ${border}44`,borderLeft:`6px solid ${border}`,borderRadius:12,overflow:"hidden"}}>
+            <button onClick={()=>setOpenParts(o=>({...o,[part]:!o[part]}))} style={{width:"100%",display:"flex",alignItems:"center",gap:10,padding:"10px 14px",background:bg,border:"none",cursor:"pointer",fontFamily:"Raleway,sans-serif",textAlign:"left"}}>
+              <span style={{color:C.midGray,fontSize:13}}>{isOpen?"▼":"▶"}</span>
+              <span style={{fontWeight:"800",color:C.navy,fontSize:14}}>{partLabels[part]||DEFAULT_PART_LABELS[part]||`Section ${part}`}</span>
+              <span style={{fontSize:12,color:C.midGray}}>({items.length} prayer{items.length!==1?"s":""} · {withMedia} with media)</span>
+            </button>
+            {isOpen&&<div style={{padding:12,display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(280px,1fr))",gap:12,background:"white"}}>
+              {items.map((item)=>{
+                const dm=defaultMediaMap[dmKey(item.name,item.part)]||{};
+                return <div key={dmKey(item.name,item.part)} style={{background:bg,borderRadius:12,padding:"14px 16px",border:`1px solid ${border}55`,borderLeft:`6px solid ${border}`,boxShadow:"0 1px 6px rgba(0,0,0,0.05)"}}>
             <div style={{display:"flex",justifyContent:"space-between",gap:12,flexWrap:"wrap",marginBottom:12,alignItems:"flex-start"}}>
-              <div><strong style={{fontFamily:"Raleway,sans-serif",color:C.navy,fontSize:15}}>{item.name}</strong>{item.page&&<span style={{color:C.midGray,fontSize:12,marginLeft:6}}>p.{item.page}</span>}<div style={{display:"inline-block",fontSize:10,color:"white",background:border,borderRadius:20,padding:"2px 8px",marginLeft:8,fontFamily:"Raleway,sans-serif",fontWeight:"800"}}>{partLabels[item.part]||`Section ${item.part}`}</div></div>
+              <div><strong style={{fontFamily:"Raleway,sans-serif",color:C.navy,fontSize:15}}>{item.name}</strong>{item.page&&<span style={{color:C.midGray,fontSize:12,marginLeft:6}}>p.{item.page}</span>}</div>
             </div>
             <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(220px,1fr))",gap:14}}>
               <div><div style={LS}>Whole-prayer audio — lower voice</div><AudioUploadControl label="Lower Voice Audio" value={dm.audio_lower_url||dm.audio} name={dm.audio_lower_name||dm.audio_name} onUploaded={(url,label)=>applyDefault(item,{audio_lower_url:url,audio_lower_name:label,audio:url,audio_name:label})} onRemove={()=>applyDefault(item,{audio_lower_url:null,audio_lower_name:null,audio:null,audio_name:null})}/></div>
               <div><div style={LS}>Whole-prayer audio — higher voice</div><AudioUploadControl label="Higher Voice Audio" value={dm.audio_higher_url} name={dm.audio_higher_name} onUploaded={(url,label)=>applyDefault(item,{audio_higher_url:url,audio_higher_name:label})} onRemove={()=>applyDefault(item,{audio_higher_url:null,audio_higher_name:null})}/></div>
             </div>
             <DefaultPagesSection dm={dm} item={item} applyDefault={applyDefault}/>
+          </div>;
+              })}
+            </div>}
           </div>;
         })}
       </div>}
@@ -2110,58 +2130,107 @@ const SO_MATCH = {
   kaddishShalem: n => n==="kaddishshalem",
 };
 
-// ── Hebrew calendar: Birkat Hachodesh (Shabbat Mevarchim) ───────────────────
-const SO_MONTH_EN = {Tishri:"Tishrei",Heshvan:"Marcheshvan",Kislev:"Kislev",Tevet:"Tevet",Shevat:"Shevat","Adar I":"Adar I","Adar II":"Adar II",Adar:"Adar",Nisan:"Nisan",Iyar:"Iyar",Sivan:"Sivan",Tamuz:"Tammuz",Av:"Av",Elul:"Elul"};
-const SO_MONTH_HE = {Heshvan:"מרחשון",Kislev:"כסלו",Tevet:"טבת",Shevat:"שבט","Adar I":"אדר א׳","Adar II":"אדר ב׳",Adar:"אדר",Nisan:"ניסן",Iyar:"אייר",Sivan:"סיון",Tamuz:"תמוז",Av:"אב",Elul:"אלול"};
+// ── Hebrew calendar (@hebcal/core, Diaspora) ────────────────────────────────
+// Lev Shalem page numbers for special-Shabbat rows.
+const SO_PAGES = {hallel:"316", alHanissim:"430", rcMusaf:"193-202", festivalMusaf:"343-354", fridayVeshamru:"46"};
+const SO_MONTH_EN = {Tishrei:"Tishrei",Cheshvan:"Marcheshvan",Kislev:"Kislev",Tevet:"Tevet","Sh'vat":"Shevat",Adar:"Adar","Adar I":"Adar I","Adar II":"Adar II",Nisan:"Nisan",Iyyar:"Iyar",Sivan:"Sivan",Tamuz:"Tammuz",Av:"Av",Elul:"Elul"};
+const SO_MONTH_HE = {Cheshvan:"מרחשון",Kislev:"כסלו",Tevet:"טבת","Sh'vat":"שבט",Adar:"אדר","Adar I":"אדר א׳","Adar II":"אדר ב׳",Nisan:"ניסן",Iyyar:"אייר",Sivan:"סיון",Tamuz:"תמוז",Av:"אב",Elul:"אלול"};
 const SO_DAY_HE = ["ראשון","שני","שלישי","רביעי","חמישי","שישי","שבת קודש"];
 const SO_DAY_EN = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
 function soUTCDate(iso, addDays=0){const d=new Date(iso+"T12:00:00Z");d.setUTCDate(d.getUTCDate()+addDays);return d;}
-function soHebParts(d){
-  const parts=new Intl.DateTimeFormat("en-u-ca-hebrew",{day:"numeric",month:"long",year:"numeric",timeZone:"UTC"}).formatToParts(d);
-  return {day:Number(parts.find(p=>p.type==="day")?.value),month:parts.find(p=>p.type==="month")?.value||""};
+function soLocalDate(iso, addDays=0){const [y,m,d]=iso.split("-").map(Number);return new Date(y,m-1,d+addDays,12);}
+function soEvents(iso, addDays=0){
+  const dt=soLocalDate(iso,addDays);
+  return HebrewCalendar.calendar({start:dt,end:dt,il:false,sedrot:false,shabbatMevarchim:true,noMinorFast:true,noModern:true});
 }
 function soBirkatHachodesh(saturdayISO){
   try{
     for(let k=1;k<=8;k++){
-      const d=soUTCDate(saturdayISO,k);
-      const hp=soHebParts(d);
-      if(hp.day!==1)continue;
-      if(hp.month==="Tishri")return null; // no Birkat Hachodesh before Rosh Hashanah
-      const twoDays=soHebParts(soUTCDate(saturdayISO,k-1)).day===30;
+      const hd=new HDate(soLocalDate(saturdayISO,k));
+      if(hd.getDate()!==1)continue;
+      const mName=hd.getMonthName();
+      if(mName==="Tishrei")return null; // no Birkat Hachodesh before Rosh Hashanah
+      const twoDays=new HDate(soLocalDate(saturdayISO,k-1)).getDate()===30;
       const start=twoDays?k-1:k;
       if(start<1||start>7)return null;
-      const d1=soUTCDate(saturdayISO,start).getUTCDay();
-      const d2=twoDays?d.getUTCDay():null;
+      const d1=soLocalDate(saturdayISO,start).getDay();
+      const d2=twoDays?soLocalDate(saturdayISO,k).getDay():null;
       const eve=SO_DAY_EN[(d1+6)%7];
-      const heMonth=SO_MONTH_HE[hp.month]||new Intl.DateTimeFormat("he-u-ca-hebrew",{month:"long",timeZone:"UTC"}).format(d);
-      const hebrew=`ראש חדש ${heMonth} יהיה ביום ${SO_DAY_HE[d1]}${d2!=null?` וביום ${SO_DAY_HE[d2]}`:""}`;
+      const hebrew=`ראש חדש ${SO_MONTH_HE[mName]||mName} יהיה ביום ${SO_DAY_HE[d1]}${d2!=null?` וביום ${SO_DAY_HE[d2]}`:""}`;
       const english=d2!=null?`${eve} night, ${SO_DAY_EN[d1]}, and ${SO_DAY_EN[d2]}`:`${eve} night and ${SO_DAY_EN[d1]}`;
-      return {month:SO_MONTH_EN[hp.month]||hp.month,hebrew,english};
+      return {month:SO_MONTH_EN[mName]||mName,hebrew,english};
     }
   }catch(e){console.error("Birkat Hachodesh calc failed:",e);}
   return null;
 }
+// Everything special about a Shabbat (Saturday ISO date) and its Friday evening.
+function soSpecials(saturdayISO){
+  const out={rc:false,rcMonth:null,chanukah:false,chanukahDay:null,cholHamoed:null,parsha:null,machar:false,mevarchim:false,friChanukah:false,friRC:false,labels:[],fridayLabels:[]};
+  try{
+    const evs=soEvents(saturdayISO);
+    const has=(f)=>evs.filter(e=>e.getFlags()&f);
+    const rcEv=has(flags.ROSH_CHODESH)[0];
+    if(rcEv){out.rc=true;out.rcMonth=SO_MONTH_EN[new HDate(soLocalDate(saturdayISO)).getMonthName()]||"";}
+    const hd=new HDate(soLocalDate(saturdayISO));
+    if(hd.getDate()===30){out.rc=true;out.rcMonth=SO_MONTH_EN[new HDate(soLocalDate(saturdayISO,1)).getMonthName()]||"";}
+    // hebcal lists "Chanukah: N Candles" on the day whose evening lights candle N, and "Chanukah: 8th Day" on the last day.
+    const chDay=(ev)=>{const t=ev.render("en");if(/8th Day/.test(t))return 8;const m=t.match(/(\d+)\s*Candle/);return m?Number(m[1])-1:null;};
+    const chEv=evs.find(e=>/^Chanukah/.test(e.getDesc()));
+    if(chEv){const d=chDay(chEv);if(d&&d>=1){out.chanukah=true;out.chanukahDay=d;}}
+    if(has(flags.CHOL_HAMOED).length)out.cholHamoed=hd.getMonthName()==="Nisan"?"Pesach":"Sukkot";
+    const sp=has(flags.SPECIAL_SHABBAT).map(e=>e.render("en"))[0];
+    if(sp)out.parsha=sp; // e.g. "Shabbat Shekalim"
+    out.mevarchim=has(flags.SHABBAT_MEVARCHIM).length>0;
+    const sunRC=soEvents(saturdayISO,1).some(e=>e.getFlags()&flags.ROSH_CHODESH);
+    if(sunRC&&!out.rc)out.machar=true;
+    const friEvs=soEvents(saturdayISO,-1);
+    out.friChanukah=friEvs.some(e=>/^Chanukah/.test(e.getDesc())&&!/8th Day/.test(e.render("en")));
+    out.friRC=out.rc; // Friday evening is already Shabbat Rosh Chodesh
+  }catch(e){console.error("Special Shabbat calc failed:",e);}
+  if(out.rc)out.labels.push(`Shabbat Rosh Chodesh${out.rcMonth?` ${out.rcMonth}`:""}`);
+  if(out.chanukah)out.labels.push(`Shabbat Chanukah${out.chanukahDay?` (Day ${out.chanukahDay})`:""}`);
+  if(out.cholHamoed)out.labels.push(`Shabbat Chol HaMoed ${out.cholHamoed}`);
+  if(out.parsha)out.labels.push(out.parsha);
+  if(out.machar)out.labels.push("Shabbat Machar Chodesh");
+  if(out.mevarchim)out.labels.push("Shabbat Mevarchim");
+  if(out.friRC)out.fridayLabels.push(`Rosh Chodesh${out.rcMonth?` ${out.rcMonth}`:""}`);
+  if(out.friChanukah)out.fridayLabels.push("Chanukah");
+  return out;
+}
 function soLongDate(iso,addDays=0){
   return soUTCDate(iso,addDays).toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric",timeZone:"UTC"});
+}
+function soPageRange(pages){
+  const nums=pages.map(p=>String(p??"").trim()).filter(Boolean);
+  if(!nums.length)return "";
+  const ints=nums.flatMap(p=>p.split(/[-–]/).map(x=>parseInt(x,10))).filter(n=>!isNaN(n));
+  if(ints.length&&nums.every(p=>/^\d+([-–]\d+)?$/.test(p))){const lo=Math.min(...ints),hi=Math.max(...ints);return lo===hi?`${lo}`:`${lo}-${hi}`;}
+  return [...new Set(nums)].join(", ");
 }
 
 // ── Service-order data model ────────────────────────────────────────────────
 // Row text markup: *italic*, "\n" = line break. hl: "who"/"prayer" highlight colors.
 function buildServiceOrderModel(learner, prayers){
   const first=(learner.name||"Learner").trim().split(/\s+/)[0];
-  const qualified=(prayers||[]).filter(p=>!isInHiddenSection(p,learner)&&Number(p.part)!==MAARIV_PART&&SO_QUALIFYING_STATUSES.includes(p.status)).map(p=>soNorm(p.name));
+  const qualCards=(prayers||[]).filter(p=>!isInHiddenSection(p,learner)&&Number(p.part)!==MAARIV_PART&&SO_QUALIFYING_STATUSES.includes(p.status));
+  const qualified=qualCards.map(p=>soNorm(p.name));
   const has=key=>qualified.some(n=>SO_MATCH[key](n));
+  const pagesFor=key=>soPageRange(qualCards.filter(p=>SO_MATCH[key](soNorm(p.name))).map(p=>p.page));
   const sat=learner.date_of_service;
   const Y="yellow", CY="cyan", GR="green";
 
-  // Friday list
+  const sp=sat?soSpecials(sat):{labels:[],fridayLabels:[]};
+  // Friday list: {text, page}
   const fridayItems=[
     ["Shalom Aleichem","shalomAleichem"],
     ["Shema - V’ahavta - L’maan","shema"],
-    ["Veshamru","vshamru"],
+    ["Veshamru","vshamru",SO_PAGES.fridayVeshamru],
     ["Friday Night Kiddush","fridayKiddush"],
     ["Aleinu","aleinu"],
-  ].filter(([,k])=>has(k)).map(([label])=>label);
+  ].filter(([,k])=>has(k)).map(([text,k,fixed])=>({text,page:fixed||pagesFor(k)}));
+  // Friday specials (informational, not highlighted)
+  const fridayNotes=[];
+  if(sp.friChanukah)fridayNotes.push({text:"Al HaNissim (Chanukah)",page:SO_PAGES.alHanissim});
 
   // Row helpers
   const R=(who,page,text,time="",opts={})=>({type:"row",who,page,text,time,...opts});
@@ -2179,7 +2248,27 @@ function buildServiceOrderModel(learner, prayers){
 
   const torahLead=has("torahBlessings")||has("maftir");
   const torahText=has("maftir")?(has("torahBlessings")?"Torah blessings & torah reading":"Maftir torah reading"):"Torah blessings";
-  const birkat=sat?soBirkatHachodesh(sat):null;
+  const birkat=sp.mevarchim&&sat?soBirkatHachodesh(sat):null;
+  // Hallel: full on Chanukah and Chol HaMoed Sukkot; partial on Rosh Chodesh and Chol HaMoed Pesach
+  const hallel=sp.chanukah||sp.cholHamoed==="Sukkot"?"Hallel":(sp.rc||sp.cholHamoed==="Pesach")?"Hallel (partial)":null;
+  // Torah scrolls: main + one per special
+  const extraScrolls=[];
+  if(sp.rc)extraScrolls.push(`Rosh Chodesh${sp.chanukah||sp.parsha?"":" – Maftir"}`);
+  if(sp.cholHamoed)extraScrolls.push(`${sp.cholHamoed} – Maftir`);
+  if(sp.chanukah)extraScrolls.push(`Chanukah – Maftir`);
+  if(sp.parsha&&/Shekalim|Zachor|Parah|HaChodesh/.test(sp.parsha))extraScrolls.push(`${sp.parsha.replace(/^Shabbat /,"")} – Maftir`);
+  const ordinal=["2nd","3rd","4th"];
+  const scrollLines=extraScrolls.map((t,i)=>`${ordinal[i]} Torah: ${t}`);
+  // Haftarah precedence
+  let haftarahNote="";
+  if(sp.chanukah)haftarahNote="Chanukah haftarah";
+  else if(sp.parsha&&/Shekalim|Zachor|Parah|HaChodesh/.test(sp.parsha))haftarahNote=`${sp.parsha} haftarah`;
+  else if(sp.cholHamoed)haftarahNote=`Chol HaMoed ${sp.cholHamoed} haftarah`;
+  else if(sp.rc)haftarahNote="Shabbat Rosh Chodesh haftarah";
+  else if(sp.parsha)haftarahNote=`${sp.parsha} haftarah`;
+  else if(sp.machar)haftarahNote="Machar Chodesh haftarah";
+  const megillah=sp.cholHamoed==="Sukkot"?"Kohelet (Ecclesiastes)":sp.cholHamoed==="Pesach"?"Shir HaShirim (Song of Songs)":null;
+  const musaf=sp.rc?{page:SO_PAGES.rcMusaf,text:"Rosh Chodesh Musaf"}:sp.cholHamoed?{page:SO_PAGES.festivalMusaf,text:"Festival Musaf"}:null;
   const parashah=(learner.parashah||"").trim();
 
   const rows=[
@@ -2194,7 +2283,10 @@ function buildServiceOrderModel(learner, prayers){
     multi("Cantor","157","*L’dor vador hu kayam*\nthrough *tzur yisra’el*","",[["L'dor Vador","ldorVador"]]),
     multi("","159-161","*Avot* through *Kedusha*","10:10",[["Avot","avot"],["G'vurot","gvurot"],["Kedusha","kedusha"]]),
     multi("","162-166","Quiet amidah","",[["Oseh Shalom","osehShalom"]]),
+    ...(sp.chanukah?[R("",SO_PAGES.alHanissim,"Al HaNissim (Chanukah)\n*Shacharit & Musaf Amidah*")]:[]),
+    ...(hallel?[R("Cantor",SO_PAGES.hallel,hallel)]:[]),
     multi("","167","Kaddish Shalem","",[["Kaddish Shalem","kaddishShalem"]]),
+    ...(megillah?[R("","",`Megillah: ${megillah}`)]:[]),
     S("TORAH SERVICE"),
     multi("Cantor","168","*Ein Kamocha* through *Ki Mitziyon*","10:20",[["Ein Kamocha","einKamocha"],["Av Harachamim - Ki Mitziyon","avHarachamim"]]),
     R("Rabbi","","Prayer before ark"),
@@ -2205,13 +2297,13 @@ function buildServiceOrderModel(learner, prayers){
       :R("Cantor","171","*Shema-Echad-Gadlu*\nThen process with Torah","10:30"),
     R(first,"","D’var Torah","",{hlWho:Y,hlPrayer:Y}),
     R("Rabbi","","Torah reading intro","10:40"),
-    R("","",`**Torah Readings${parashah?` – ${parashah}`:""}**\nRead by Cantor Childs`),
+    R("","",`**Torah Readings${parashah?` – ${parashah}`:""}**${scrollLines.length?`\n${scrollLines.join("\n")}`:""}\nRead by Cantor Childs`),
     R("Cantor","","Chatzi kaddish","11:10"),
     R("","","V’zot hatorah"),
     R("","","Cantor calls maftir aliyah"),
     torahLead?R(first,"",torahText,"",{hlWho:Y,hlPrayer:Y}):R("Cantor","","Torah blessings & torah reading"),
     R("Rabbi","","Haftarah Intro"),
-    single("Cantor","175","Haftarah with blessings","11:20","haftarah"),
+    single("Cantor","175",`Haftarah with blessings${haftarahNote?`\n*${haftarahNote}*`:""}`,"11:20","haftarah"),
     R("Cantor","","Siman Tov (candy!)"),
     R("Guest","177-178","Prayers for Our Country, Israel, Peace","",{shadeWho:"D9EAD3"}),
     ...(birkat?[R("","",`Birkat Hachodesh\n@@${birkat.hebrew}\n*${birkat.english}*`)]:[]),
@@ -2222,8 +2314,7 @@ function buildServiceOrderModel(learner, prayers){
     ...(has("eitzChayim")?[R(first,"184","*Eitz Chayim*","",{hlWho:Y,hlPrayer:Y})]:[]),
     R("Rabbi","","Sermon"),
     R("Cantor","","Chatzi Kaddish","11:50"),
-    R("","185-187","Avot through Kedusha"),
-    R("","188-192","Quiet Amidah"),
+    ...(musaf?[R("",musaf.page,musaf.text)]:[R("","185-187","Avot through Kedusha"),R("","188-192","Quiet Amidah")]),
     R("","203","Kaddish Shalem"),
     R("Rabbi","","Charge for B/M","12:00"),
     R("TBI Rep","","Gifts for B/M","",{shadeWho:"D9EAD3"}),
@@ -2234,7 +2325,7 @@ function buildServiceOrderModel(learner, prayers){
     R("President","","Announcements","12:10"),
     single("Cantor","77","V’shamru & Kiddush","12:15","vshamru"),
   ];
-  return {first,fullName:learner.name||"Learner",sat,fridayItems,rows,birkat};
+  return {first,fullName:learner.name||"Learner",sat,fridayItems,fridayNotes,rows,birkat,specials:sp.labels,fridaySpecials:sp.fridayLabels};
 }
 
 // ── .docx writer ────────────────────────────────────────────────────────────
@@ -2284,13 +2375,19 @@ async function exportServiceOrderDocx(learner, prayers){
   ];
   const fridayChildren=[
     ...headerBlock("Shabbat Evening",soLongDate(m.sat,-1)),
+    ...(m.fridaySpecials.length?[new Paragraph({alignment:AlignmentType.CENTER,spacing:{after:120},children:[new TextRun({text:m.fridaySpecials.join(" · "),font:FONT,size:20,italics:true})]})]:[]),
     new Paragraph({spacing:{before:120,after:120},children:[new TextRun({text:`Tefilot ${m.first} is leading:`,font:FONT,size:26})]}),
     ...(m.fridayItems.length
-      ?m.fridayItems.map(t=>new Paragraph({numbering:{reference:"so-bullets",level:0},spacing:{after:160},children:[new TextRun({text:t,font:FONT,size:24,highlight:"yellow"})]}))
+      ?m.fridayItems.map(it=>new Paragraph({numbering:{reference:"so-bullets",level:0},spacing:{after:160},children:[new TextRun({text:it.text,font:FONT,size:24,highlight:"yellow"}),...(it.page?[new TextRun({text:` — p. ${it.page}`,font:FONT,size:24})]:[])]}))
       :[new Paragraph({children:[new TextRun({text:"(No tefilot at Learned or Needs Review yet)",font:FONT,size:22,italics:true})]})]),
+    ...(m.fridayNotes.length?[
+      new Paragraph({spacing:{before:240,after:120},children:[new TextRun({text:"Special insertions:",font:FONT,size:24})]}),
+      ...m.fridayNotes.map(it=>new Paragraph({numbering:{reference:"so-bullets",level:0},spacing:{after:160},children:[new TextRun({text:`${it.text}${it.page?` — p. ${it.page}`:""}`,font:FONT,size:24})]})),
+    ]:[]),
   ];
   const saturdayChildren=[
     ...headerBlock("Shabbat Morning",soLongDate(m.sat)),
+    ...(m.specials.length?[new Paragraph({alignment:AlignmentType.CENTER,children:[new TextRun({text:m.specials.join(" · "),font:FONT,size:20,italics:true})]})]:[]),
     new Paragraph({children:[]}),
     new Table({width:{size:W.reduce((a,b)=>a+b,0),type:WidthType.DXA},columnWidths:W,rows:tableRows}),
   ];
@@ -2327,7 +2424,7 @@ function ServiceOrderPanel({learnerId}){
       if(!learner)throw new Error("Learner not found.");
       const prayers=await DB.getPrayers(pick);
       const {fileName,model}=await exportServiceOrderDocx(learner,prayers);
-      setMsg({ok:true,text:`Downloaded ${fileName}${model.birkat?` · Birkat Hachodesh: ${model.birkat.month}`:""}`});
+      setMsg({ok:true,text:`Downloaded ${fileName}${model.specials.length?` · ${model.specials.join(" · ")}`:""}${model.birkat?` · Birkat Hachodesh: ${model.birkat.month}`:""}`});
     }catch(e){console.error(e);setMsg({ok:false,text:e.message||"Export failed."});}
     setBusy(false);
   }
@@ -3212,7 +3309,6 @@ function PrayerTracker({learnerId,role,isLead=true,instructorUser=null,onDing,me
     {/* Prayers & Readings heading */}
     <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:16}}>
       <h3 style={{fontFamily:"Raleway,sans-serif",fontWeight:"800",color:C.navy,fontSize:18,margin:0}}>Prayers & Readings</h3>
-      {role==="instructor"&&isLead&&<Btn onClick={()=>setShowAddPrayer(true)} color={C.blue} small>+ Add Prayer / Reading</Btn>}
     </div>
 
     {/* Sections */}
@@ -3259,6 +3355,7 @@ function PrayerTracker({learnerId,role,isLead=true,instructorUser=null,onDing,me
           />
           <span style={{fontSize:13,color:C.midGray,fontFamily:"Raleway,sans-serif",marginLeft:4}}>{done}/{allPP.length}</span>
           {role==="learner"&&<div style={{width:isMobile?70:110,marginLeft:4}}><ProgressBar value={done} max={allPP.length||1} color={C.green}/></div>}
+          {role==="instructor"&&isLead&&<button onClick={e=>{e.stopPropagation();setShowAddPrayer(part);}} title={`Add a prayer or reading to ${label}`} style={{marginLeft:"auto",background:"none",border:`1px solid ${C.blue}`,color:C.blue,borderRadius:7,padding:"3px 10px",fontSize:12,fontWeight:"700",fontFamily:"Raleway,sans-serif",cursor:"pointer",flexShrink:0}}>+ Add</button>}
         </div>
         {!isCollapsed&&pp.map(p=><PrayerRow
           key={p.id} prayer={p} role={role} isLead={isLead} instructorUser={instructorUser}
@@ -3279,22 +3376,22 @@ function PrayerTracker({learnerId,role,isLead=true,instructorUser=null,onDing,me
         />)}
       </div>;
     })}
-    {showAddPrayer&&<AddPrayerModal partCount={parts.length||4} onAdd={handleAdd} onClose={()=>setShowAddPrayer(false)}/>} 
+    {showAddPrayer&&<AddPrayerModal partCount={parts.length||4} fixedPart={typeof showAddPrayer==="number"?showAddPrayer:null} sectionLabel={typeof showAddPrayer==="number"?(partLabels[showAddPrayer]||`Section ${showAddPrayer}`):null} onAdd={handleAdd} onClose={()=>setShowAddPrayer(false)}/>} 
   </div>;
 }
 
-function AddPrayerModal({partCount,onAdd,onClose}) {
-  const [name,setName]=useState("");const [page,setPage]=useState("");const [part,setPart]=useState(partCount||1);
+function AddPrayerModal({partCount,onAdd,onClose,fixedPart=null,sectionLabel=null}) {
+  const [name,setName]=useState("");const [page,setPage]=useState("");const [part,setPart]=useState(fixedPart||partCount||1);
   function handle(){if(!name.trim())return;onAdd({name:name.trim(),page:normalizePage(page),part:+part});onClose();}
   return <div style={{position:"fixed",inset:0,background:"rgba(10,30,60,0.7)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:999}}>
     <div style={{background:C.cream,borderRadius:20,padding:"32px 36px",width:"90%",maxWidth:400,boxShadow:"0 20px 60px rgba(0,0,0,0.3)"}}>
-      <h3 style={{fontFamily:"Raleway,sans-serif",fontWeight:"800",color:C.navy,margin:"0 0 20px"}}>Add Prayer / Reading</h3>
+      <h3 style={{fontFamily:"Raleway,sans-serif",fontWeight:"800",color:C.navy,margin:"0 0 20px"}}>Add Prayer / Reading{sectionLabel?<span style={{display:"block",fontSize:13,fontWeight:"700",color:C.midGray,marginTop:4}}>to {sectionLabel}</span>:null}</h3>
       <div style={{marginBottom:14}}><label style={LS}>Title</label><input value={name} onChange={e=>setName(e.target.value)} onKeyDown={e=>e.key==="Enter"&&handle()} style={IS} autoFocus/></div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:20}}>
         <div><label style={LS}>Page</label><input type="text" value={page} onChange={e=>setPage(e.target.value)} style={IS} placeholder="optional"/></div>
-        <div><label style={LS}>Section</label><select value={part} onChange={e=>setPart(e.target.value)} style={IS}>{Array.from({length:partCount},(_,i)=><option key={i+1} value={i+1}>Section {i+1}</option>)}</select></div>
+        {fixedPart?<div/>:<div><label style={LS}>Section</label><select value={part} onChange={e=>setPart(e.target.value)} style={IS}>{Array.from({length:partCount},(_,i)=><option key={i+1} value={i+1}>Section {i+1}</option>)}</select></div>}
       </div>
-      <p style={{fontSize:12,color:C.midGray,margin:"-8px 0 18px",fontFamily:"Raleway,sans-serif"}}>New cards are added to the bottom of the tracker.</p>
+      <p style={{fontSize:12,color:C.midGray,margin:"-8px 0 18px",fontFamily:"Raleway,sans-serif"}}>New cards are added to the end of the section.</p>
       <div style={{display:"flex",gap:12}}><Btn onClick={handle} color={C.blue} style={{flex:1}}>Add</Btn><Btn onClick={onClose} outline color={C.navy} style={{flex:1}}>Cancel</Btn></div>
     </div>
   </div>;
