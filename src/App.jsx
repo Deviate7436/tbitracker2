@@ -2208,9 +2208,49 @@ function soPageRange(pages){
   return [...new Set(nums)].join(", ");
 }
 
+// ── Torah readers from tbitorah.org (tbi-torah Supabase, public read) ──────
+const TORAH_SUPA_URL = "https://bnbtamhdxuomnrkiexhj.supabase.co";
+const TORAH_SUPA_KEY = "sb_publishable_uNnl9eXeLLdSBby32v7OdA_y92qA-EC"; // publishable key, already public in tbitorah.org
+function soAliyahRanges(nums){
+  const n=[...nums].sort((a,b)=>a-b);const out=[];
+  for(let i=0;i<n.length;){let j=i;while(j+1<n.length&&n[j+1]===n[j]+1)j++;out.push(j>i?`${n[i]}-${n[j]}`:`${n[i]}`);i=j+1;}
+  return out.join(", ");
+}
+// Returns {lines:["TBI CLERGY 1, 3-7","MICHAEL BENDER 2"], assigned, clergy} or null if no readings / unreachable.
+async function fetchTorahReaders(saturdayISO){
+  if(!saturdayISO)return null;
+  const q=cols=>fetch(`${TORAH_SUPA_URL}/rest/v1/readings?date=eq.${saturdayISO}&select=aliyah_label,requests(${cols})`,{headers:{apikey:TORAH_SUPA_KEY}});
+  try{
+    let res=await q("congregant_name,status,request_type,created_at");
+    if(!res.ok)res=await q("congregant_name,status");
+    if(!res.ok)return null;
+    const rows=await res.json();
+    const byAliyah={};
+    for(const r of rows||[]){
+      const n=parseInt(r.aliyah_label,10);
+      if(!(n>=1&&n<=7))continue; // aliyot 1-7 only; Maftir is the learner's own row
+      let best=null;
+      for(const q2 of r.requests||[]){
+        if(q2.status!=="approved")continue;
+        if(q2.request_type&&q2.request_type!=="reading")continue;
+        if(!best||(q2.created_at||"")>(best.created_at||""))best=q2;
+      }
+      const name=(best?.congregant_name||"").trim();
+      byAliyah[n]=name?name.toUpperCase():"TBI CLERGY";
+    }
+    const nums=Object.keys(byAliyah).map(Number).sort((a,b)=>a-b);
+    if(!nums.length)return null;
+    const groups=[];
+    for(const n of nums){let g=groups.find(x=>x.name===byAliyah[n]);if(!g){g={name:byAliyah[n],nums:[]};groups.push(g);}g.nums.push(n);}
+    const lines=groups.map(g=>`${g.name} ${soAliyahRanges(g.nums)}`);
+    const clergy=nums.filter(n=>byAliyah[n]==="TBI CLERGY").length;
+    return {lines,assigned:nums.length-clergy,clergy};
+  }catch(e){console.error("tbitorah.org readers fetch failed:",e);return null;}
+}
+
 // ── Service-order data model ────────────────────────────────────────────────
 // Row text markup: *italic*, "\n" = line break. hl: "who"/"prayer" highlight colors.
-function buildServiceOrderModel(learner, prayers){
+function buildServiceOrderModel(learner, prayers, readers=null){
   const first=(learner.name||"Learner").trim().split(/\s+/)[0];
   const qualCards=(prayers||[]).filter(p=>!isInHiddenSection(p,learner)&&Number(p.part)!==MAARIV_PART&&SO_QUALIFYING_STATUSES.includes(p.status));
   const qualified=qualCards.map(p=>soNorm(p.name));
@@ -2270,6 +2310,7 @@ function buildServiceOrderModel(learner, prayers){
   const megillah=sp.cholHamoed==="Sukkot"?"Kohelet (Ecclesiastes)":sp.cholHamoed==="Pesach"?"Shir HaShirim (Song of Songs)":null;
   const musaf=sp.rc?{page:SO_PAGES.rcMusaf,text:"Rosh Chodesh Musaf"}:sp.cholHamoed?{page:SO_PAGES.festivalMusaf,text:"Festival Musaf"}:null;
   const parashah=(learner.parashah||"").trim();
+  const hebName=(learner.hebrew_name||"").trim();
 
   const rows=[
     S("PESUKEI DEZIMRA"),
@@ -2297,10 +2338,10 @@ function buildServiceOrderModel(learner, prayers){
       :R("Cantor","171","*Shema-Echad-Gadlu*\nThen process with Torah","10:30"),
     R(first,"","D’var Torah","",{hlWho:Y,hlPrayer:Y}),
     R("Rabbi","","Torah reading intro","10:40"),
-    R("","",`**Torah Readings${parashah?` – ${parashah}`:""}**${scrollLines.length?`\n${scrollLines.join("\n")}`:""}\nRead by Cantor Childs`),
+    R("","",`**Torah Readings${parashah?` – ${parashah}`:""}**${scrollLines.length?`\n${scrollLines.join("\n")}`:""}\n${readers?.lines?.length?readers.lines.join("\n"):"Read by Cantor Childs"}`),
     R("Cantor","","Chatzi kaddish","11:10"),
     R("","","V’zot hatorah"),
-    R("","","Cantor calls maftir aliyah"),
+    R("","",`Cantor calls maftir aliyah${hebName?`\n${/[\u0590-\u05FF]/.test(hebName)?"@@":""}${hebName}`:""}`),
     torahLead?R(first,"",torahText,"",{hlWho:Y,hlPrayer:Y}):R("Cantor","","Torah blessings & torah reading"),
     R("Rabbi","","Haftarah Intro"),
     single("Cantor","175",`Haftarah with blessings${haftarahNote?`\n*${haftarahNote}*`:""}`,"11:20","haftarah"),
@@ -2329,9 +2370,9 @@ function buildServiceOrderModel(learner, prayers){
 }
 
 // ── .docx writer ────────────────────────────────────────────────────────────
-async function exportServiceOrderDocx(learner, prayers){
+async function exportServiceOrderDocx(learner, prayers, readers=null){
   if(!learner?.date_of_service)throw new Error("This learner has no date of service.");
-  const m=buildServiceOrderModel(learner,prayers);
+  const m=buildServiceOrderModel(learner,prayers,readers);
   const FONT="Arial";
   const W=[1700,1100,5360,1200]; // Letter, 1" margins → 9360 DXA
   const border={style:BorderStyle.SINGLE,size:4,color:"000000"};
@@ -2423,8 +2464,10 @@ function ServiceOrderPanel({learnerId}){
       const learner=await DB.getLearner(pick);
       if(!learner)throw new Error("Learner not found.");
       const prayers=await DB.getPrayers(pick);
-      const {fileName,model}=await exportServiceOrderDocx(learner,prayers);
-      setMsg({ok:true,text:`Downloaded ${fileName}${model.specials.length?` · ${model.specials.join(" · ")}`:""}${model.birkat?` · Birkat Hachodesh: ${model.birkat.month}`:""}`});
+      const readers=await fetchTorahReaders(learner.date_of_service);
+      const {fileName,model}=await exportServiceOrderDocx(learner,prayers,readers);
+      const readerMsg=readers?` · Readers: ${readers.assigned} assigned, ${readers.clergy} TBI Clergy`:" · Readers: none found on tbitorah.org";
+      setMsg({ok:true,text:`Downloaded ${fileName}${model.specials.length?` · ${model.specials.join(" · ")}`:""}${model.birkat?` · Birkat Hachodesh: ${model.birkat.month}`:""}${readerMsg}`});
     }catch(e){console.error(e);setMsg({ok:false,text:e.message||"Export failed."});}
     setBusy(false);
   }
