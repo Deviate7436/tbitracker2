@@ -11,7 +11,9 @@
   "react": "^18.2.0",
   "react-dom": "^18.2.0",
   "docx": "^9.5.1",
-  "@hebcal/core": "^6.17.1"
+  "@hebcal/core": "^6.17.1",
+  "@hebcal/leyning": "^10.1.1",
+  "@hebcal/triennial": "^6.4.1"
 },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.2.1",
