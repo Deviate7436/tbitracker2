@@ -2796,7 +2796,7 @@ function PrayerRow({prayer,role,isLead=true,instructorUser=null,onStatusChange,o
     {showMultiPage&&hasMedia&&<MultiPageViewer pages={viewerPages} title={prayer.name} onClose={()=>setShowMultiPage(false)} canAnnotate={role==="instructor"} onSavePageAnnotations={savePageAnnotations} statusControl={viewerStatus}/>}
     <div style={{background:"white",borderRadius:10,borderLeft:`4px solid ${C.midGray}`,boxShadow:"0 1px 6px rgba(0,0,0,0.05)",marginBottom:8,opacity:0.82,padding:isMobile?"8px 12px":"9px 14px",paddingLeft:isMobile?70:76,display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,position:"relative"}}>
       <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",minWidth:0}}>
-        <span style={{fontFamily:"Raleway,sans-serif",fontWeight:"800",color:C.navy,fontSize:isMobile?13:14,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{prayer.name}</span>
+        <span style={{"--tbi-font":"body",fontFamily:"Raleway,sans-serif",fontWeight:"800",color:C.navy,fontSize:isMobile?13:14,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{prayer.name}</span>
         {prayer.page?<span style={{color:C.midGray,fontSize:11}}>p.{prayer.page}</span>:null}
       </div>
       <button onClick={()=>onHideToggle(prayer.id,false)} style={{position:"absolute",top:"50%",left:10,transform:"translateY(-50%)",background:"none",border:"none",color:C.blue,cursor:"pointer",fontSize:11,textDecoration:"underline",fontFamily:"Raleway,sans-serif",padding:"2px 4px",fontWeight:"700",flexShrink:0}}>Expand</button>
@@ -2834,14 +2834,14 @@ function PrayerRow({prayer,role,isLead=true,instructorUser=null,onStatusChange,o
       <div style={{padding:isMobile?"12px 14px":"14px 18px",paddingTop:role==="instructor"?(isMobile?42:40):(isMobile?"12px":"14px"),paddingLeft:role==="instructor"?(isMobile?70:76):(role==="learner"?(isMobile?22:28):undefined),paddingRight:role==="instructor"?(isMobile?14:18):(role==="learner"?(isMobile?18:22):undefined),display:"grid",gridTemplateColumns:"1fr auto",gap:10,alignItems:"start"}}>
         <div>
           <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",marginBottom:6}}>
-            {role==="instructor"&&isLead?<InlineEdit value={prayer.name} onSave={t=>onNameSave(prayer.id,t)} style={{fontFamily:"Raleway,sans-serif",fontWeight:"800",color:C.navy,fontSize:isMobile?15:17}}/>:<span style={{fontFamily:"Raleway,sans-serif",fontWeight:"800",color:C.navy,fontSize:isMobile?15:17}}>{prayer.name}</span>}
+            {role==="instructor"&&isLead?<InlineEdit value={prayer.name} onSave={t=>onNameSave(prayer.id,t)} style={{"--tbi-font":"body",fontFamily:"Raleway,sans-serif",fontWeight:"800",color:C.navy,fontSize:isMobile?15:17}}/>:<span style={{"--tbi-font":"body",fontFamily:"Raleway,sans-serif",fontWeight:"800",color:C.navy,fontSize:isMobile?15:17}}>{prayer.name}</span>}
             {role==="instructor"?<span style={{color:C.midGray,fontSize:12,fontFamily:"Raleway,sans-serif"}}>p.<InlinePageEdit value={prayer.page??""} onSave={v=>onPageSave(prayer.id,v)} style={{color:C.midGray,fontSize:12,fontFamily:"Raleway,sans-serif"}}/></span>:prayer.page?<span style={{color:C.midGray,fontSize:12}}>p.{prayer.page}</span>:null}
             
 
           </div>
           <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
             {hasMedia
-              ?<span data-tut="tut-view-media"><button onClick={()=>setShowMultiPage(true)} style={{padding:"4px 12px",borderRadius:6,border:`1.5px solid ${C.blue}`,background:C.lightBlue,color:C.blue,fontSize:12,cursor:"pointer",fontWeight:"700",fontFamily:"Raleway,sans-serif"}}>📄 View</button></span>
+              ?<span data-tut="tut-view-media"><button onClick={()=>setShowMultiPage(true)} style={{padding:"4px 12px",borderRadius:6,border:`1.5px solid ${C.blue}`,background:C.lightBlue,color:C.blue,fontSize:12,cursor:"pointer",fontWeight:"700",fontFamily:"Raleway,sans-serif"}}>View</button></span>
               :(role==="instructor"?<span style={{fontSize:11,color:"#ccc",fontStyle:"italic"}}>No media</span>:null)}
             <TranslationLinks prayer={prayer} serviceDate={serviceDate} canEdit={role==="instructor"&&isLead} onLinkUpdate={onLinkUpdate}/>
             {role==="instructor"&&isLead&&<button onClick={()=>setMediaOpen(e=>!e)} style={{background:"none",border:"none",color:C.blue,cursor:"pointer",fontSize:11,textDecoration:"underline",fontFamily:"Raleway,sans-serif",padding:"2px 4px",fontWeight:"700"}}>{mediaOpen?"Hide Edit Media":"Edit Media"}</button>}
@@ -3259,7 +3259,7 @@ function PrayerTracker({learnerId,role,isLead=true,instructorUser=null,onDing,me
             value={label}
             editable={role==="instructor"}
             onSave={t=>renameSection(part,t)}
-            style={{fontFamily:"Raleway,sans-serif",fontWeight:"800",color:C.navy,fontSize:16}}
+            style={{fontFamily:"Raleway,sans-serif",fontWeight:"800",color:C.navy,fontSize:16,"--tbi-font":"body"}}
           />
           <span style={{fontSize:13,color:C.midGray,fontFamily:"Raleway,sans-serif",marginLeft:4}}>{done}/{allPP.length}</span>
           {role==="learner"&&<div style={{width:isMobile?70:110,marginLeft:4}}><ProgressBar value={done} max={allPP.length||1} color={C.green}/></div>}
@@ -3963,7 +3963,7 @@ function SmartReview({learnerId}) {
           {days!==null&&<span style={{fontSize:12,color:C.midGray,border:"1px solid #e9ecef",borderRadius:20,padding:"3px 10px",fontFamily:"Raleway,sans-serif"}}>{days===0?"Reviewed today":`${days}d ago`}</span>}
         </div>
         <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:8}}>
-          {hasPdf&&<button onClick={()=>setShowPdfModal(true)} style={{padding:"6px 14px",borderRadius:6,border:`1.5px solid ${C.blue}`,background:C.lightBlue,color:C.blue,fontSize:13,cursor:"pointer",fontWeight:"700",fontFamily:"Raleway,sans-serif"}}>📄 View</button>}
+          {hasPdf&&<button onClick={()=>setShowPdfModal(true)} style={{padding:"6px 14px",borderRadius:6,border:`1.5px solid ${C.blue}`,background:C.lightBlue,color:C.blue,fontSize:13,cursor:"pointer",fontWeight:"700",fontFamily:"Raleway,sans-serif"}}>View</button>}
         </div>
       </div>
     </div>
@@ -5075,10 +5075,10 @@ export default function App() {
     return s;
   })();
   const tabs=(effRole==="instructor"
-    ?[{id:"prayers",label:"📖 Prayers & Readings"},{id:"assignments",label:"📋 Assignments"},{id:"services",label:"🕍 Shabbat Attendance"}]
+    ?[{id:"prayers",label:"Prayers & Readings"},{id:"assignments",label:"Assignments"},{id:"services",label:"Shabbat Attendance"}]
     :effRole==="parent"
-    ?[{id:"prayers",label:"📖 Prayers"},{id:"assignments",label:"📋 Assignments"},{id:"services",label:"🕍 Shabbat Attendance"}]
-    :[{id:"home",label:"🏠 Home"},{id:"prayers",label:"📖 Prayers"},{id:"assignments",label:"📋 Assignments"},{id:"services",label:"🕍 Shabbat"}]
+    ?[{id:"prayers",label:"Prayers"},{id:"assignments",label:"Assignments"},{id:"services",label:"Shabbat Attendance"}]
+    :[{id:"home",label:"🏠 Home"},{id:"prayers",label:"Prayers"},{id:"assignments",label:"Assignments"},{id:"services",label:"Shabbat"}]
   ).filter(t=>!isRSActive||t.id==="prayers");
   const showNavTabs=!(effRole==="learner"&&learnerViewMode!=="full");
   useEffect(()=>{
@@ -5096,7 +5096,9 @@ export default function App() {
       h1,h2,h3,h4,h5,button,button *,select,.tbi-heading,
       [style*="font-weight: 800"]:not(input):not(textarea),
       [style*="font-weight: 900"]:not(input):not(textarea){font-family:'Bitter',Georgia,serif !important;}
-      option,.tbi-body,.tbi-body *{font-family:'Raleway',sans-serif !important;}
+      option,.tbi-body,.tbi-body *,
+      [style*="--tbi-font: body"][style],
+      button[style*="text-decoration: underline"][style]{font-family:'Raleway',sans-serif !important;}
     `}</style>
 
     {/* Delete confirmation */}
@@ -5127,23 +5129,23 @@ export default function App() {
     </div>}
 
     {/* Header */}
-    <div style={{background:"white",padding:isMobile?"0 16px":"0 32px",display:"flex",alignItems:"center",justifyContent:"space-between",boxShadow:"0 2px 12px rgba(0,0,0,0.08)",position:"sticky",top:0,zIndex:100}}>
+    <div style={{background:"white",padding:isMobile?"0 16px":"0 32px",display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",columnGap:12,boxShadow:"0 2px 12px rgba(0,0,0,0.08)",position:"sticky",top:0,zIndex:100}}>
       <div style={{display:"flex",flexDirection:"column",justifyContent:"center",padding:"10px 0"}}>
         <img src={`data:image/jpeg;base64,${LOGO_B64}`} alt="Temple Beth Israel" style={{height:isMobile?32:44,objectFit:"contain",objectPosition:"left"}}/>
         <div style={{color:C.blue,fontSize:isMobile?9:11,letterSpacing:2,textTransform:"uppercase",fontWeight:"700",marginTop:2}}>Progress Tracker</div>
       </div>
-      <div style={{display:"flex",alignItems:"center",gap:10}}>
+      <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",justifyContent:"flex-end",rowGap:8,padding:"8px 0",marginLeft:"auto"}}>
         {!isMobile&&effRole==="instructor"&&instructorUser&&<span style={{color:C.midGray,fontSize:13,fontWeight:"600"}}>{instructorUser.name}, {instructorUser.role==="lead"?"Lead Instructor":instructorUser.role==="admin"?"Admin":"Team Member"}</span>}
         {!isMobile&&effRole==="parent"&&<span style={{color:C.midGray,fontSize:13,fontWeight:"600"}}>Parent</span>}
         {instructorUser&&instructorUser.role==="team"&&<a href="mailto:cantorchilds@tbiport.org?subject=Question from Team Member" style={{padding:isMobile?"5px 8px":"6px 12px",borderRadius:8,border:`1px solid ${C.blue}55`,background:C.lightBlue,color:C.blue,fontSize:isMobile?11:12,fontFamily:"Raleway,sans-serif",fontWeight:"700",textDecoration:"none",flexShrink:0}}>✉ Contact Cantor David</a>}
         {isAdmin&&<TasksButton isMobile={isMobile} onGoToLearner={id=>{setSelectedLearner(id);goTab("prayers");}}/>}
         {effRole==="instructor"&&isLead&&<button onClick={()=>setShowSettings(true)} style={{background:C.lightBlue,border:`1px solid ${C.blue}55`,color:C.blue,borderRadius:8,padding:isMobile?"5px 10px":"6px 14px",cursor:"pointer",fontSize:isMobile?12:13,fontFamily:"Raleway,sans-serif",fontWeight:"700"}}>Settings</button>}
         {effRole==="instructor"&&instructorUser?.role==="team"&&<button onClick={()=>setShowTutorial(true)} style={{background:"none",border:"1px solid #dee2e6",color:C.navy,borderRadius:8,padding:isMobile?"5px 10px":"6px 14px",cursor:"pointer",fontSize:isMobile?12:13,fontFamily:"Raleway,sans-serif",fontWeight:"700"}}>❓ Tutorial</button>}
-        {canPreview&&<div role="group" aria-label="View as" style={{display:"inline-flex",border:`1px solid ${C.blue}55`,borderRadius:8,overflow:"hidden"}}>
-          {[["instructor",isMobile?"Instr.":"Instructor"],["learner","Learner"],["parent","Parent"]].map(([r,lab])=>{
+        {canPreview&&<div role="group" aria-label="View as" style={{display:"inline-flex",flexShrink:0,border:`1px solid ${C.blue}55`,borderRadius:8,overflow:"hidden"}}>
+          {[["instructor",isDesktop?"Instructor":"Instr."],["learner","Learner"],["parent","Parent"]].map(([r,lab])=>{
             const on=(r==="instructor"&&!previewing)||(previewing&&previewRole===r);
             const disabled=r!=="instructor"&&!selectedLearner;
-            return <button key={r} disabled={disabled} onClick={()=>startPreview(r==="instructor"?null:r)} title={disabled?"Select a learner first":`View as ${lab}`} style={{background:on?C.blue:"white",color:on?"white":C.blue,border:"none",padding:isMobile?"5px 7px":"6px 11px",fontSize:isMobile?11:12,fontWeight:"700",fontFamily:"Raleway,sans-serif",cursor:disabled?"not-allowed":"pointer",opacity:disabled?0.5:1}}>{lab}</button>;
+            return <button key={r} disabled={disabled} onClick={()=>startPreview(r==="instructor"?null:r)} title={disabled?"Select a learner first":`View as ${lab}`} style={{background:on?C.blue:"white",color:on?"white":C.blue,border:"none",whiteSpace:"nowrap",flexShrink:0,padding:isMobile?"5px 7px":"6px 11px",fontSize:isMobile?11:12,fontWeight:"700",fontFamily:"Raleway,sans-serif",cursor:disabled?"not-allowed":"pointer",opacity:disabled?0.5:1}}>{lab}</button>;
           })}
         </div>}
         <button onClick={signOut} style={{background:"none",border:"1px solid #dee2e6",color:C.midGray,borderRadius:8,padding:isMobile?"5px 10px":"6px 14px",cursor:"pointer",fontSize:isMobile?12:13,fontFamily:"Raleway,sans-serif",fontWeight:"600"}}>Sign Out</button>
@@ -5166,7 +5168,7 @@ export default function App() {
       {effRole==="instructor"&&<div style={{display:"flex",gap:10,marginBottom:20,alignItems:"center",flexWrap:"wrap"}}>
         {loadingLearners?<span style={{color:C.midGray,fontSize:14,fontFamily:"Raleway,sans-serif"}}>Loading learners…</span>:<>
           <div data-tut="tut-learner-select" style={{position:"relative",flex:1,minWidth:200}}>
-            <select value={selectedLearner||""} onChange={e=>setSelectedLearner(e.target.value)}
+            <select className="tbi-body" value={selectedLearner||""} onChange={e=>setSelectedLearner(e.target.value)}
               style={{width:"100%",padding:"10px 14px",borderRadius:10,border:`2px solid ${C.blue}`,background:"white",color:C.navy,fontFamily:"Raleway,sans-serif",fontWeight:"700",fontSize:14,cursor:"pointer",appearance:"none",paddingRight:32}}>
               <option value="" disabled>— Select a learner —</option>
               {(instructorUser?.role==="team"||instructorUser?.role==="lead"||instructorUser?.role==="admin")&&yourLearnerIds?(()=>{
@@ -5224,10 +5226,10 @@ export default function App() {
       {showNavTabs&&(effRole==="instructor"
         ?<div style={{marginBottom:20}}>
           <div style={{display:"flex",gap:8,marginBottom:8,flexWrap:"wrap"}}>
-            {[{id:"prayers",label:"📖 Prayers & Readings"},{id:"assignments",label:"📋 Assignments"}].filter(t=>!isRSActive||t.id==="prayers").map(t=><button key={t.id} onClick={()=>goTab(t.id)} style={{flex:"1 1 140px",padding:isMobile?"11px 12px":"13px 20px",borderRadius:10,border:`2px solid ${activeTab===t.id?C.blue:"#dee2e6"}`,background:activeTab===t.id?C.blue:"white",color:activeTab===t.id?"white":C.navy,fontFamily:"Raleway,sans-serif",fontWeight:"800",fontSize:isMobile?14:16,cursor:"pointer",whiteSpace:"nowrap",textAlign:"center"}}>{t.label}</button>)}
+            {[{id:"prayers",label:"Prayers & Readings"},{id:"assignments",label:"Assignments"}].filter(t=>!isRSActive||t.id==="prayers").map(t=><button key={t.id} onClick={()=>goTab(t.id)} style={{flex:"1 1 140px",padding:isMobile?"11px 12px":"13px 20px",borderRadius:10,border:`2px solid ${activeTab===t.id?C.blue:"#dee2e6"}`,background:activeTab===t.id?C.blue:"white",color:activeTab===t.id?"white":C.navy,fontFamily:"Raleway,sans-serif",fontWeight:"800",fontSize:isMobile?14:16,cursor:"pointer",whiteSpace:"nowrap",textAlign:"center"}}>{t.label}</button>)}
           </div>
           <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
-            {!isRSActive&&[{id:"services",label:"🕍 Shabbat Attendance"}].map(t=><button key={t.id} onClick={()=>goTab(t.id)} style={{flex:"1 1 100px",padding:isMobile?"7px 10px":"8px 14px",borderRadius:8,border:`1.5px solid ${activeTab===t.id?C.blue:"#dee2e6"}`,background:activeTab===t.id?C.lightBlue:"white",color:activeTab===t.id?C.blue:C.midGray,fontFamily:"Raleway,sans-serif",fontWeight:"700",fontSize:isMobile?12:13,cursor:"pointer",whiteSpace:"nowrap",textAlign:"center"}}>{t.label}</button>)}
+            {!isRSActive&&[{id:"services",label:"Shabbat Attendance"}].map(t=><button key={t.id} onClick={()=>goTab(t.id)} style={{flex:"1 1 100px",padding:isMobile?"7px 10px":"8px 14px",borderRadius:8,border:`1.5px solid ${activeTab===t.id?C.blue:"#dee2e6"}`,background:activeTab===t.id?C.lightBlue:"white",color:activeTab===t.id?C.blue:C.midGray,fontFamily:"Raleway,sans-serif",fontWeight:"700",fontSize:isMobile?12:13,cursor:"pointer",whiteSpace:"nowrap",textAlign:"center"}}>{t.label}</button>)}
           </div>
         </div>
         :<div style={{display:"flex",gap:6,marginBottom:20,overflowX:"auto",paddingBottom:4,WebkitOverflowScrolling:"touch"}}>
