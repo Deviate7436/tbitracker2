@@ -2640,6 +2640,79 @@ function TranslationLinks({prayer,serviceDate,canEdit,onLinkUpdate}){
   </span>;
 }
 
+// ── Tasks (admin): missing maftir/haftarah audio (B'nei Mitzvah) and PDFs (RS) ──
+async function computeTasks(){
+  const [learners,rows,dmRows]=await Promise.all([
+    DB.getLearners(),
+    sb("prayers?select=*&or=(name.ilike.*maftir*,name.ilike.*haftarah*)"),
+    DB.getDefaultMedia().catch(()=>[]),
+  ]);
+  const dmMap={};(dmRows||[]).forEach(d=>{dmMap[dmKeyOf(d.prayer_name,d.part)]=d;});
+  const byLearner={};(rows||[]).forEach(r=>{(byLearner[r.learner_id]=byLearner[r.learner_id]||[]).push(r);});
+  const audio=[],pdf=[];
+  (learners||[]).filter(l=>!l.archived).forEach(l=>{
+    const rs=l.category==="rs_learner";
+    (byLearner[l.id]||[]).forEach(p=>{
+      const kind=readingKind(p.name);
+      if(!kind||p.hidden_from_learner||isInHiddenSection(p,l))return;
+      const vp=viewerPagesFor(p,lookupDefaultMedia(dmMap,p.name,p.part),l.voice_track||"lower");
+      const field=rs?"pdf_url":"audio_url";
+      const missing=vp.map((pg,i)=>pg[field]?null:i).filter(i=>i!==null);
+      if(vp.length&&!missing.length)return;
+      const what=`${kind==="haftarah"?"Haftarah":"Maftir"} ${rs?"PDF":"audio"}`;
+      const detail=(vp.length>1&&missing.length<vp.length)?` — ${missing.map(i=>pageLabel(vp[i],i)).join(", ")} missing`:"";
+      (rs?pdf:audio).push({learnerId:l.id,learner:l.name,date:l.date_of_service||null,item:what+detail});
+    });
+  });
+  const byDate=(a,b)=>(a.date?0:1)-(b.date?0:1)||String(a.date||"").localeCompare(String(b.date||""))||String(a.learner).localeCompare(String(b.learner));
+  audio.sort(byDate);pdf.sort(byDate);
+  return {audio,pdf};
+}
+function TasksButton({isMobile,onGoToLearner}){
+  const [tasks,setTasks]=useState(null);
+  const [open,setOpen]=useState(false);
+  const [loading,setLoading]=useState(false);
+  async function refresh(){setLoading(true);try{setTasks(await computeTasks());}catch(e){console.error("Tasks load failed:",e);}setLoading(false);}
+  useEffect(()=>{refresh();},[]);
+  useEffect(()=>{if(!open)return;refresh();function onKey(e){if(e.key==="Escape")setOpen(false);}window.addEventListener("keydown",onKey);return ()=>window.removeEventListener("keydown",onKey);},[open]);
+  const count=tasks?tasks.audio.length+tasks.pdf.length:0;
+  const downOutside=useRef(false);
+  const fmt=d=>{if(!d)return "No service date";const x=new Date(d+"T12:00:00");return Number.isNaN(x.getTime())?d:x.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"});};
+  const section=(title,list,empty)=><div style={{marginBottom:18}}>
+    <h4 style={{margin:"0 0 8px",color:C.navy,fontSize:15}}>{title} <span style={{fontSize:12,color:C.midGray,fontWeight:"600"}}>({list.length})</span></h4>
+    {list.length===0?<div style={{fontSize:13,color:C.midGray,fontStyle:"italic",fontFamily:"Raleway,sans-serif"}}>{empty}</div>
+      :<div style={{display:"flex",flexDirection:"column",gap:6}}>{list.map((t,i)=><div key={i} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 12px",border:"1px solid #e9ecef",borderRadius:10,background:"white",flexWrap:"wrap"}}>
+        <div style={{flex:"1 1 200px",minWidth:0}}>
+          <div style={{fontWeight:"800",color:C.navy,fontSize:14}}>{t.learner}</div>
+          <div style={{fontSize:12,color:C.midGray,fontFamily:"Raleway,sans-serif"}}>{fmt(t.date)} · <span style={{color:C.red,fontWeight:"700"}}>{t.item}</span></div>
+        </div>
+        <button onClick={()=>{setOpen(false);onGoToLearner(t.learnerId);}} style={{background:C.lightBlue,border:`1px solid ${C.blue}55`,color:C.blue,borderRadius:8,padding:"5px 10px",fontSize:12,fontWeight:"700",cursor:"pointer",flexShrink:0}}>Go to tracker</button>
+      </div>)}</div>}
+  </div>;
+  return <>
+    <button onClick={()=>setOpen(true)} title={count?`${count} open task${count!==1?"s":""}`:"Tasks"} style={{position:"relative",background:C.lightBlue,border:`1px solid ${C.blue}55`,color:C.blue,borderRadius:8,padding:isMobile?"5px 10px":"6px 14px",cursor:"pointer",fontSize:isMobile?12:13,fontWeight:"700"}}>
+      📋 Tasks
+      {count>0&&<span aria-label={`${count} open`} style={{position:"absolute",top:-7,right:-7,minWidth:18,height:18,padding:"0 5px",borderRadius:9,background:C.red,color:"white",fontSize:11,fontWeight:"800",display:"inline-flex",alignItems:"center",justifyContent:"center",boxShadow:"0 0 0 2px white",boxSizing:"border-box"}}>{count}</span>}
+    </button>
+    {open&&<div onPointerDown={e=>{downOutside.current=e.target===e.currentTarget;}} onPointerUp={e=>{if(downOutside.current&&e.target===e.currentTarget)setOpen(false);downOutside.current=false;}}
+      style={{position:"fixed",inset:0,background:"rgba(10,30,60,0.7)",zIndex:3000,display:"flex",alignItems:"center",justifyContent:"center",padding:isMobile?8:16}}>
+      <div style={{background:C.cream,borderRadius:16,width:"100%",maxWidth:620,maxHeight:"88vh",display:"flex",flexDirection:"column",overflow:"hidden",boxShadow:"0 20px 60px rgba(0,0,0,0.35)"}}>
+        <div style={{display:"flex",alignItems:"center",gap:10,padding:"14px 18px",background:C.navy}}>
+          <h3 style={{margin:0,color:"white",fontSize:17,flex:1}}>📋 Tasks</h3>
+          {loading&&<span style={{fontSize:12,color:"rgba(255,255,255,0.7)",fontFamily:"Raleway,sans-serif"}}>Checking…</span>}
+          <button onClick={()=>setOpen(false)} aria-label="Close" style={{background:"none",border:"none",color:"white",fontSize:24,cursor:"pointer",lineHeight:1}}>✕</button>
+        </div>
+        <div style={{padding:"16px 18px",overflow:"auto"}}>
+          {!tasks?<div style={{fontSize:13,color:C.midGray,fontFamily:"Raleway,sans-serif"}}>Checking…</div>:<>
+            {section("🎙 Recordings needed — B'nei Mitzvah",tasks.audio,"All maftir and haftarah audio is uploaded.")}
+            {section("📄 PDFs needed — RS Learners",tasks.pdf,"All maftir and haftarah PDFs are uploaded.")}
+          </>}
+        </div>
+      </div>
+    </div>}
+  </>;
+}
+
 function PrayerRow({prayer,role,isLead=true,instructorUser=null,onStatusChange,onLinkUpdate,onHideToggle,onNameSave,onPageSave,onUpdate,defaultMedia,voiceTrack="lower",simplified=false,hideStatus=false,onDelete=null,reorder=null,onDing=null,serviceDate=null}) {
   const {isMobile}=useBreakpoint();
   const [mediaOpen,setMediaOpen]=useState(false);
@@ -2696,11 +2769,11 @@ function PrayerRow({prayer,role,isLead=true,instructorUser=null,onStatusChange,o
       {last_reviewed:today,instructor_reviews:[{id:genId(),date:today,note:pageLabel(pg,idx)},...(prayer.instructor_reviews||[])]});
   }
   // Viewer status control: page status for 2+ pages, card status for one page
-  const viewerStatus=role==="instructor"?{
-    canEdit:isLead,
+  const viewerStatus={
+    canEdit:role==="instructor"&&isLead,
     get:idx=>viewerPages.length>1?((pagesForStatus[idx]||{}).status||"Not Started"):(prayer.status||"Not Started"),
     set:(idx,st)=>viewerPages.length>1?setPageStatusAt(idx,st):onStatusChange(prayer.id,st),
-  }:null;
+  };
 
   const chatContainerRef=useRef(null);
   useEffect(()=>{
@@ -2738,9 +2811,7 @@ function PrayerRow({prayer,role,isLead=true,instructorUser=null,onStatusChange,o
   return <>
     {showMultiPage&&hasMedia&&<MultiPageViewer pages={viewerPages} title={prayer.name} onClose={()=>setShowMultiPage(false)} canAnnotate={role==="instructor"} onSavePageAnnotations={savePageAnnotations} statusControl={viewerStatus}/>}
     <div
-      onDragOver={reorder?(e=>{e.preventDefault();e.dataTransfer.dropEffect="move";reorder.onOver();}):undefined}
-      onDrop={reorder?(e=>{e.preventDefault();reorder.onDrop();}):undefined}
-      style={{background:learnerCardBg,borderRadius:12,overflow:"hidden",borderLeft:`4px solid ${isNotStarted?"#dee2e6":statusColor}`,boxShadow:reorder?.isOver?`0 0 0 2px ${C.blue}`:(isNotStarted?"none":"0 2px 8px rgba(0,0,0,0.06)"),marginBottom:8,position:"relative",opacity:reorder?.isDragging?0.4:(isNotStarted?0.6:1)}}>
+      style={{background:learnerCardBg,borderRadius:12,overflow:"hidden",borderLeft:`4px solid ${isNotStarted?"#dee2e6":statusColor}`,boxShadow:(isNotStarted?"none":"0 2px 8px rgba(0,0,0,0.06)"),marginBottom:8,position:"relative",opacity:reorder?.isDragging?0.4:(isNotStarted?0.6:1)}}>
       {reorder&&<span
         draggable
         onDragStart={e=>{e.dataTransfer.effectAllowed="move";try{e.dataTransfer.setData("text/plain",prayer.id);const card=e.currentTarget.parentElement;if(card)e.dataTransfer.setDragImage(card,20,20);}catch(err){}reorder.onStart();}}
@@ -2749,13 +2820,13 @@ function PrayerRow({prayer,role,isLead=true,instructorUser=null,onStatusChange,o
         style={{position:"absolute",bottom:10,left:14,cursor:"grab",color:C.midGray,fontSize:18,lineHeight:1,userSelect:"none",zIndex:2,letterSpacing:-3}}>⋮⋮</span>}
       {role==="instructor"&&isLead&&<button onClick={()=>onHideToggle(prayer.id,true)} style={{position:"absolute",top:10,left:10,background:"none",border:"none",color:C.midGray,cursor:"pointer",fontSize:11,textDecoration:"underline",fontFamily:"Raleway,sans-serif",padding:"2px 4px",fontWeight:"600",zIndex:2}}>Collapse</button>}
       {role==="instructor"&&<div style={{position:"absolute",top:10,right:14,display:"flex",flexDirection:"column",alignItems:"flex-end",gap:5,zIndex:2}}>
-        {!isLead&&<><span data-tut="tut-status-badge"><StatusBadge status={prayer.status}/></span>{prayer.status==="Learned"&&prayer.completion_date&&<span style={{fontSize:11,color:C.green,fontWeight:"700",fontFamily:"Raleway,sans-serif"}}>✓ {prayer.completion_date}</span>}<span data-tut="tut-log-review"><LessonReviewInline prayer={prayer} onLinkUpdate={onLinkUpdate}/></span></>}
+        {!isLead&&<><span data-tut="tut-status-badge"><StatusBadge status={prayer.status}/></span><span data-tut="tut-log-review"><LessonReviewInline prayer={prayer} onLinkUpdate={onLinkUpdate}/></span></>}
         {isLead&&<>
           <div style={{display:"flex",alignItems:"center",gap:8}}>
             {statusFromPages
-              ?<span title="Set by its pages: open ▼ Pages or the viewer to change page statuses" style={{display:"inline-flex",alignItems:"center",gap:4}}><StatusBadge status={prayer.status}/><span style={{fontSize:10,color:C.midGray,fontFamily:"Raleway,sans-serif",whiteSpace:"nowrap"}}>from pages</span></span>
+              ?<StatusBadge status={prayer.status}/>
               :<select value={prayer.status} onChange={e=>onStatusChange(prayer.id,e.target.value)} style={{padding:"3px 10px",borderRadius:20,border:`1px solid ${statusColor}`,background:`${statusColor}22`,color:statusColor,fontSize:12,fontWeight:"800",fontFamily:"Raleway,sans-serif",cursor:"pointer",whiteSpace:"nowrap"}}>{STATUS_OPTIONS.map(s=><option key={s} value={s}>{s}</option>)}</select>}
-            {prayer.status==="Learned"&&prayer.completion_date&&<span style={{fontSize:11,color:C.green,fontWeight:"700",fontFamily:"Raleway,sans-serif",whiteSpace:"nowrap"}}>✓ {prayer.completion_date}</span>}
+            
           </div>
           <LessonReviewInline prayer={prayer} onLinkUpdate={onLinkUpdate}/>
         </>}
@@ -2779,13 +2850,17 @@ function PrayerRow({prayer,role,isLead=true,instructorUser=null,onStatusChange,o
           </div>
         </div>
         <div style={{display:"flex",flexDirection:"column",gap:6,alignItems:"flex-end",paddingRight:role==="learner"?(isMobile?6:10):0}}>
-          {!hideStatus&&(role==="learner"||role==="parent")&&<><StatusBadge status={prayer.status}/>{prayer.status==="Learned"&&prayer.completion_date&&<span style={{fontSize:11,color:C.green,fontWeight:"700",fontFamily:"Raleway,sans-serif"}}>✓ {prayer.completion_date}</span>}{role==="learner"&&!simplified&&prayer.target_date&&<span style={{fontSize:12,color:C.navy,fontWeight:"700",fontFamily:"Raleway,sans-serif",whiteSpace:"nowrap",background:"#fff6e8",border:"1px solid #f2a54155",borderRadius:10,padding:"3px 8px"}}>🎯 Target: {prayer.target_date}</span>}</>}
+          {!hideStatus&&(role==="learner"||role==="parent")&&<><StatusBadge status={prayer.status}/>{role==="learner"&&!simplified&&prayer.target_date&&<span style={{fontSize:12,color:C.navy,fontWeight:"700",fontFamily:"Raleway,sans-serif",whiteSpace:"nowrap",background:"#fff6e8",border:"1px solid #f2a54155",borderRadius:10,padding:"3px 8px"}}>🎯 Target: {prayer.target_date}</span>}</>}
         </div>
       </div>
       {role==="instructor"&&<div style={{display:"flex",justifyContent:"flex-end",gap:8,padding:"0 18px 12px"}}>
         {viewerPages.length>1&&<button onClick={()=>setPageStatusOpen(e=>!e)} style={{fontSize:11,color:C.blue,background:C.lightBlue,border:`1px solid ${C.blue}44`,borderRadius:8,cursor:"pointer",fontWeight:"800",padding:"5px 9px",fontFamily:"Raleway,sans-serif"}}>{pageStatusOpen?"▲ Pages":"▼ Pages"}</button>}
         <button data-tut="tut-instructor-notes" onClick={()=>setNotesOpen(e=>!e)} style={{fontSize:11,color:(prayer.notes_chat||[]).length?C.purple:C.midGray,background:(prayer.notes_chat||[]).length?"#f7f0ff":"none",border:(prayer.notes_chat||[]).length?`1px solid ${C.purple}44`:"1px solid #dee2e6",borderRadius:8,cursor:"pointer",fontWeight:"800",padding:"5px 9px",fontFamily:"Raleway,sans-serif"}}>{notesOpen?"▲ Instructor Notes":"▼ Instructor Notes"}</button>
       </div>}
+      {(role==="learner"||role==="parent")&&viewerPages.length>1&&<div style={{display:"flex",justifyContent:"flex-end",gap:8,padding:"0 18px 12px"}}>
+        <button onClick={()=>setPageStatusOpen(e=>!e)} style={{fontSize:11,color:C.blue,background:C.lightBlue,border:`1px solid ${C.blue}44`,borderRadius:8,cursor:"pointer",fontWeight:"800",padding:"5px 9px",fontFamily:"Raleway,sans-serif"}}>{pageStatusOpen?"▲ Pages":"▼ Pages"}</button>
+      </div>}
+      {pageStatusOpen&&(role==="learner"||role==="parent")&&viewerPages.length>1&&<PageStatusPanel pages={pagesForStatus.map((p,i)=>({...p,label:p.label||pageLabel(viewerPages[i],i)}))} onSetStatus={()=>{}} onLogReview={async()=>{}} canEditStatus={false} canLogReview={false}/>}
       {pageStatusOpen&&role==="instructor"&&viewerPages.length>1&&<PageStatusPanel pages={pagesForStatus.map((p,i)=>({...p,label:p.label||pageLabel(viewerPages[i],i)}))} onSetStatus={setPageStatusAt} onLogReview={logPageReviewAt} canEditStatus={isLead}/>}
       {mediaOpen&&role==="instructor"&&<div style={{borderTop:"1px solid #f0f2f5",padding:"16px 18px",background:"#fafbfc",display:"flex",flexDirection:"column",gap:14}}>
         {/* Whole-prayer audio: plays on any page without its own audio */}
@@ -2822,7 +2897,7 @@ function PrayerRow({prayer,role,isLead=true,instructorUser=null,onStatusChange,o
 }
 
 // ── Page Status Panel ──────────────────────────────────────────────────────
-function PageStatusPanel({pages,onSetStatus,onLogReview,canEditStatus=true}) {
+function PageStatusPanel({pages,onSetStatus,onLogReview,canEditStatus=true,canLogReview=true}) {
   const [loggingId,setLoggingId]=useState(null);
   function prettyDate(value){
     if(!value)return "Never";
@@ -2850,7 +2925,7 @@ function PageStatusPanel({pages,onSetStatus,onLogReview,canEditStatus=true}) {
             :<StatusBadge status={st}/>}
           <div style={{marginLeft:"auto",display:"flex",alignItems:"center",gap:6}}>
             {pg.last_reviewed&&<span style={{fontSize:11,color:C.green,fontFamily:"Raleway,sans-serif"}}>{prettyDate(pg.last_reviewed)}</span>}
-            <button onClick={()=>logPageReview(i)} disabled={!!loggingId} style={{background:C.darkBlue,color:"white",border:"none",borderRadius:6,padding:"3px 8px",fontSize:11,fontWeight:"700",cursor:loggingId?"not-allowed":"pointer",fontFamily:"Raleway,sans-serif",opacity:loggingId?0.6:1,flexShrink:0}}>{loggingId===pg.id?"Logging…":"Log Review"}</button>
+            {canLogReview&&<button onClick={()=>logPageReview(i)} disabled={!!loggingId} style={{background:C.darkBlue,color:"white",border:"none",borderRadius:6,padding:"3px 8px",fontSize:11,fontWeight:"700",cursor:loggingId?"not-allowed":"pointer",fontFamily:"Raleway,sans-serif",opacity:loggingId?0.6:1,flexShrink:0}}>{loggingId===pg.id?"Logging…":"Log Review"}</button>}
           </div>
         </div>;
       })}
@@ -2972,6 +3047,7 @@ function PrayerTracker({learnerId,role,isLead=true,instructorUser=null,onDing,me
   const [showAddPrayer,setShowAddPrayer]=useState(false);
   const [dragId,setDragId]=useState(null);
   const [dragOverId,setDragOverId]=useState(null);
+  const [dragOverPos,setDragOverPos]=useState("before");
   const canReorder=role==="instructor"&&instructorUser?.role==="admin";
   const [collapsedParts,setCollapsedParts]=useState(()=>{
     if(role==="learner") return {1:true,2:true,3:true,4:true,5:true,6:true,7:true};
@@ -3079,7 +3155,7 @@ function PrayerTracker({learnerId,role,isLead=true,instructorUser=null,onDing,me
     }catch(e){console.error(e);alert("Could not delete this card. The prayers table may need a DELETE policy in Supabase.");}
   }
 
-  async function handleReorderDrop(targetId) {
+  async function handleReorderDrop(targetId,pos="before") {
     const srcId=dragId;
     setDragId(null);setDragOverId(null);
     if(!srcId||srcId===targetId)return;
@@ -3088,9 +3164,9 @@ function PrayerTracker({learnerId,role,isLead=true,instructorUser=null,onDing,me
     if(!src||!tgt||src.part!==tgt.part)return;
     const ordered=prayerList.filter(p=>p.part===src.part).slice().sort(defaultSort);
     const from=ordered.findIndex(p=>p.id===srcId);
-    const to=ordered.findIndex(p=>p.id===targetId);
     const [moved]=ordered.splice(from,1);
-    ordered.splice(to,0,moved);
+    const tIdx=ordered.findIndex(p=>p.id===targetId);
+    ordered.splice(pos==="after"?tIdx+1:tIdx,0,moved);
     const newOrder={};ordered.forEach((p,i)=>{newOrder[p.id]=i;});
     const prevPrayers=prayers;
     setPrayers(prev=>{const np=prev.map(p=>newOrder[p.id]!==undefined?{...p,sort_order:newOrder[p.id]}:p);np._att=prev._att;return np;});
@@ -3189,7 +3265,15 @@ function PrayerTracker({learnerId,role,isLead=true,instructorUser=null,onDing,me
           {role==="learner"&&<div style={{width:isMobile?70:110,marginLeft:4}}><ProgressBar value={done} max={allPP.length||1} color={C.green}/></div>}
           {role==="instructor"&&isLead&&<button onClick={e=>{e.stopPropagation();setShowAddPrayer(part);}} title={`Add a prayer or reading to ${label}`} style={{marginLeft:"auto",background:"none",border:`1px solid ${C.blue}`,color:C.blue,borderRadius:7,padding:"3px 10px",fontSize:12,fontWeight:"700",fontFamily:"Raleway,sans-serif",cursor:"pointer",flexShrink:0}}>+ Add</button>}
         </div>
-        {!isCollapsed&&pp.map(p=><PrayerRow
+        {!isCollapsed&&pp.map(p=>{
+          const sameSection=dragId&&prayerList.find(x=>x.id===dragId)?.part===part;
+          const showLine=sameSection&&dragOverId===p.id&&dragId!==p.id;
+          const line=<div aria-hidden="true" style={{position:"absolute",left:6,right:6,height:3,borderRadius:2,background:C.blue,boxShadow:`0 0 0 2px ${C.blue}33`,zIndex:5,pointerEvents:"none",...(dragOverPos==="after"?{bottom:-6}:{top:-6})}}/>;
+          return <div key={p.id} style={{position:"relative"}}
+            onDragOver={canReorder?(e=>{if(!sameSection)return;e.preventDefault();e.dataTransfer.dropEffect="move";const r=e.currentTarget.getBoundingClientRect();const pos=(e.clientY-r.top)<r.height/2?"before":"after";if(dragOverId!==p.id)setDragOverId(p.id);if(dragOverPos!==pos)setDragOverPos(pos);}):undefined}
+            onDrop={canReorder?(e=>{if(!sameSection)return;e.preventDefault();handleReorderDrop(p.id,dragOverPos);}):undefined}>
+          {showLine&&line}
+          <PrayerRow
           key={p.id} prayer={p} role={role} isLead={isLead} instructorUser={instructorUser}
           onStatusChange={handleStatusChange} onLinkUpdate={handleLinkUpdate}
           onHideToggle={handleHideToggle} onNameSave={handleNameSave} onPageSave={handlePageSave} onUpdate={updatePrayer} onDing={onDing}
@@ -3199,13 +3283,11 @@ function PrayerTracker({learnerId,role,isLead=true,instructorUser=null,onDing,me
           onDelete={role==="instructor"&&isLead?handleDeletePrayer:null}
           reorder={canReorder?{
             isDragging:dragId===p.id,
-            isOver:dragOverId===p.id&&dragId&&dragId!==p.id,
             onStart:()=>setDragId(p.id),
             onEnd:()=>{setDragId(null);setDragOverId(null);},
-            onOver:()=>{if(dragId&&prayerList.find(x=>x.id===dragId)?.part===part)setDragOverId(p.id);},
-            onDrop:()=>handleReorderDrop(p.id),
           }:null}
-        />)}
+        />
+          </div>;})}
       </div>;
     })}
     {showAddPrayer&&<AddPrayerModal partCount={parts.length||4} fixedPart={typeof showAddPrayer==="number"?showAddPrayer:null} sectionLabel={typeof showAddPrayer==="number"?(partLabels[showAddPrayer]||`Section ${showAddPrayer}`):null} onAdd={handleAdd} onClose={()=>setShowAddPrayer(false)}/>} 
@@ -3418,8 +3500,8 @@ function AssignmentRow({a, role, isLead=true, learner, hasEmails, onToggle, onRe
               const label=<><span aria-hidden="true" style={{width:8,height:8,borderRadius:"50%",background:dot,flexShrink:0}}/>{x.name}{x.page!=null&&x.page!==""?<span style={{color:C.midGray,fontWeight:"600"}}>p. {x.page}</span>:null}</>;
               const base={display:"inline-flex",alignItems:"center",gap:6,padding:"3px 10px",borderRadius:20,border:`1.5px solid ${hasMedia?C.blue+"66":"#dee2e6"}`,background:hasMedia?C.lightBlue:"white",color:C.navy,fontFamily:"Raleway,sans-serif",fontSize:11,fontWeight:"700"};
               return hasMedia&&onOpenLinked
-                ?<button key={x.id} onClick={()=>onOpenLinked(x)} title={`${x.status} · open`} style={{...base,cursor:"pointer"}}>{label}<span aria-hidden="true">▸</span></button>
-                :<span key={x.id} title={x.status} style={base}>{label}</span>;
+                ?<button key={x.id} className="tbi-body" onClick={()=>onOpenLinked(x)} title={`${x.status} · open`} style={{...base,cursor:"pointer"}}>{label}<span aria-hidden="true">▸</span></button>
+                :<span key={x.id} className="tbi-body" title={x.status} style={base}>{label}</span>;
             })}
           </div>}
           {subs.length>0&&<div style={{display:"flex",flexDirection:"column",gap:4,marginBottom:8}}>
@@ -5008,7 +5090,14 @@ export default function App() {
   if(!role) return <LoginScreen onLogin={handleLogin}/>;
 
   return <div style={{minHeight:"100vh",background:C.lightGray,fontFamily:"Raleway,sans-serif"}} onClick={()=>setLearnerDropdownMenu(null)}>
-    <link href="https://fonts.googleapis.com/css2?family=Raleway:wght@400;600;700;800&display=swap" rel="stylesheet"/>
+    <link href="https://fonts.googleapis.com/css2?family=Bitter:wght@500;600;700;800&family=Raleway:wght@400;600;700;800&display=swap" rel="stylesheet"/>
+    <style>{`
+      /* Headings and buttons: Bitter. Everything else: Raleway. */
+      h1,h2,h3,h4,h5,button,button *,select,.tbi-heading,
+      [style*="font-weight: 800"]:not(input):not(textarea),
+      [style*="font-weight: 900"]:not(input):not(textarea){font-family:'Bitter',Georgia,serif !important;}
+      option,.tbi-body,.tbi-body *{font-family:'Raleway',sans-serif !important;}
+    `}</style>
 
     {/* Delete confirmation */}
     {deleteConfirm&&<div style={{position:"fixed",inset:0,background:"rgba(10,30,60,0.7)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:4000}}>
@@ -5047,6 +5136,7 @@ export default function App() {
         {!isMobile&&effRole==="instructor"&&instructorUser&&<span style={{color:C.midGray,fontSize:13,fontWeight:"600"}}>{instructorUser.name}, {instructorUser.role==="lead"?"Lead Instructor":instructorUser.role==="admin"?"Admin":"Team Member"}</span>}
         {!isMobile&&effRole==="parent"&&<span style={{color:C.midGray,fontSize:13,fontWeight:"600"}}>Parent</span>}
         {instructorUser&&instructorUser.role==="team"&&<a href="mailto:cantorchilds@tbiport.org?subject=Question from Team Member" style={{padding:isMobile?"5px 8px":"6px 12px",borderRadius:8,border:`1px solid ${C.blue}55`,background:C.lightBlue,color:C.blue,fontSize:isMobile?11:12,fontFamily:"Raleway,sans-serif",fontWeight:"700",textDecoration:"none",flexShrink:0}}>✉ Contact Cantor David</a>}
+        {isAdmin&&<TasksButton isMobile={isMobile} onGoToLearner={id=>{setSelectedLearner(id);goTab("prayers");}}/>}
         {effRole==="instructor"&&isLead&&<button onClick={()=>setShowSettings(true)} style={{background:C.lightBlue,border:`1px solid ${C.blue}55`,color:C.blue,borderRadius:8,padding:isMobile?"5px 10px":"6px 14px",cursor:"pointer",fontSize:isMobile?12:13,fontFamily:"Raleway,sans-serif",fontWeight:"700"}}>Settings</button>}
         {effRole==="instructor"&&instructorUser?.role==="team"&&<button onClick={()=>setShowTutorial(true)} style={{background:"none",border:"1px solid #dee2e6",color:C.navy,borderRadius:8,padding:isMobile?"5px 10px":"6px 14px",cursor:"pointer",fontSize:isMobile?12:13,fontFamily:"Raleway,sans-serif",fontWeight:"700"}}>❓ Tutorial</button>}
         {canPreview&&<div role="group" aria-label="View as" style={{display:"inline-flex",border:`1px solid ${C.blue}55`,borderRadius:8,overflow:"hidden"}}>
