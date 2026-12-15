@@ -1717,9 +1717,8 @@ function PdfCanvasDocument({ url, title, annotations=null, canAnnotate=false, on
         {anySaved && <button onClick={downloadAnnotated} disabled={exporting} style={tb(false)}>{exporting ? "Preparing…" : "⬇ Annotated PDF"}</button>}
       </>}
       {annotating && <>
-        <button onClick={() => setTool("pen")} style={tb(tool === "pen")} title="Pen">✏️ Pen</button>
-        <button onClick={() => setTool("hl")} style={tb(tool === "hl")} title="Highlighter">🖍 Highlight</button>
-        <button onClick={() => setTool("text")} style={tb(tool === "text")} title="Text note">T Text</button>
+        <button onClick={() => setTool("pen")} style={tb(tool === "pen")} title="Pen" aria-label="Pen">✏️</button>
+        <button onClick={() => setTool("hl")} style={tb(tool === "hl")} title="Highlighter">Highlight</button>
         <button onClick={() => setTool("eraser")} style={tb(tool === "eraser")} title="Eraser">⌫ Erase</button>
         <span style={{display:"inline-flex",gap:4,marginLeft:4}}>
           {ANNOT_COLORS.map(c => <button key={c} onClick={() => setColor(c)} aria-label={`Color ${c}`} style={{width:22,height:22,borderRadius:"50%",background:c,border:color === c ? `3px solid ${C.gold}` : "2px solid white",boxShadow:"0 0 0 1px #ced4da",cursor:"pointer",padding:0}} />)}
@@ -2994,7 +2993,7 @@ function PrayerRow({prayer,role,isLead=true,instructorUser=null,onStatusChange,o
         <div>
           <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",marginBottom:6}}>
             {role==="instructor"&&isLead?<InlineEdit value={prayer.name} onSave={t=>onNameSave(prayer.id,t)} style={{"--tbi-font":"body",fontFamily:"Raleway,sans-serif",fontWeight:"800",color:C.navy,fontSize:isMobile?15:17}}/>:<span style={{"--tbi-font":"body",fontFamily:"Raleway,sans-serif",fontWeight:"800",color:C.navy,fontSize:isMobile?15:17}}>{prayer.name}</span>}
-            {role==="instructor"?<span style={{color:C.midGray,fontSize:12,fontFamily:"Raleway,sans-serif"}}>p.<InlinePageEdit value={prayer.page??""} onSave={v=>onPageSave(prayer.id,v)} style={{color:C.midGray,fontSize:12,fontFamily:"Raleway,sans-serif"}}/></span>:prayer.page?<span style={{color:C.midGray,fontSize:12}}>p.{prayer.page}</span>:null}
+            {role==="instructor"&&isLead?<span style={{color:C.midGray,fontSize:12,fontFamily:"Raleway,sans-serif"}}>p.<InlinePageEdit value={prayer.page??""} onSave={v=>onPageSave(prayer.id,v)} style={{color:C.midGray,fontSize:12,fontFamily:"Raleway,sans-serif"}}/></span>:prayer.page?<span style={{color:C.midGray,fontSize:12}}>p.{prayer.page}</span>:null}
             
 
           </div>
@@ -5041,14 +5040,17 @@ export default function App() {
   const [archiveConfirm,setArchiveConfirm]=useState(null);
   const [currentLearnerData,setCurrentLearnerData]=useState(null); // for learner header
   const [previewRole,setPreviewRole]=useState(null); // "learner" | "parent" while a lead/admin previews
+  const [previewTeamUser,setPreviewTeamUser]=useState(null); // a team member's instructor row while admin previews "Team"
+  const [teamMembers,setTeamMembers]=useState([]);
+  const viewUser=(role==="instructor"&&instructorUser?.role==="admin"&&previewTeamUser)?previewTeamUser:instructorUser;
   const [previewToast,setPreviewToast]=useState(false);
   const [assignedLearnerIds,setAssignedLearnerIds]=useState(null); // Set of learner ids assigned to this team member, or null if not loaded/not applicable
 
   // Team members and leads see "Your Learners" first in the dropdown — fetch their assignments on login.
   useEffect(()=>{
     let cancelled=false;
-    if(role==="instructor"&&instructorUser&&(instructorUser.role==="team"||instructorUser.role==="lead"||instructorUser.role==="admin")){
-      DB.getAssignmentsForInstructor(instructorUser.id).then(rows=>{
+    if(role==="instructor"&&viewUser&&(viewUser.role==="team"||viewUser.role==="lead"||viewUser.role==="admin")){
+      DB.getAssignmentsForInstructor(viewUser.id).then(rows=>{
         if(cancelled)return;
         setAssignedLearnerIds(new Set((rows||[]).map(r=>r.learner_id)));
       }).catch(e=>{console.error("Could not load learner assignments:",e);if(!cancelled)setAssignedLearnerIds(new Set());});
@@ -5057,7 +5059,7 @@ export default function App() {
       setAssignedLearnerIds(null);
     }
     return ()=>{cancelled=true;};
-  },[role,instructorUser?.id,instructorUser?.role]);
+  },[role,viewUser?.id,viewUser?.role]);
 
   function persistInstructor(u){setInstructorUser(u);if(u)localStorage.setItem("tbi_instructor",JSON.stringify(u));else localStorage.removeItem("tbi_instructor");}
   function persistLogin(r,lid){
@@ -5209,10 +5211,12 @@ export default function App() {
   }
 
   const canPreview=role==="instructor"&&["lead","admin"].includes(instructorUser?.role);
+  const canPreviewTeam=role==="instructor"&&instructorUser?.role==="admin";
   const previewLearner=(canPreview&&previewRole)?learners.find(l=>l.id===selectedLearner)||null:null;
   const effRole=previewLearner?previewRole:role;
   const viewLearnerData=previewLearner||currentLearnerData;
-  const previewing=!!previewLearner;
+  const previewingTeam=!!(canPreviewTeam&&previewTeamUser);
+  const previewing=!!previewLearner||previewingTeam;
   useEffect(()=>{setPreviewReadOnly(previewing);return ()=>setPreviewReadOnly(false);},[previewing]);
   useEffect(()=>{
     function onBlocked(){setPreviewToast(true);clearTimeout(window.__tbiPrevToastT);window.__tbiPrevToastT=setTimeout(()=>setPreviewToast(false),2200);}
@@ -5220,8 +5224,19 @@ export default function App() {
     return ()=>window.removeEventListener("tbi-preview-blocked",onBlocked);
   },[]);
   function startPreview(r){
-    if(!r){setPreviewRole(null);goTab("prayers");return;}
+    if(!r){setPreviewRole(null);setPreviewTeamUser(null);goTab("prayers");return;}
+    if(r==="team"){
+      setShowSettings(false);setPreviewRole(null);
+      DB.getAllInstructors().then(rows=>{
+        const team=(rows||[]).filter(i=>i.role==="team").sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+        setTeamMembers(team);
+        if(!team.length){alert("There are no team members in the Instructors list yet.");return;}
+        setPreviewTeamUser(prev=>team.find(t=>t.id===prev?.id)||team[0]);goTab("prayers");
+      }).catch(e=>{console.error(e);alert("Could not load team members.");});
+      return;
+    }
     if(!selectedLearner)return;
+    setPreviewTeamUser(null);
     setShowSettings(false);setPreviewRole(r);goTab(r==="learner"?"home":"prayers");
   }
   const activeLearner=role==="instructor"?learners.find(l=>l.id===selectedLearner):currentLearnerData;
@@ -5229,7 +5244,7 @@ export default function App() {
   const yourLearnerIds=(()=>{
     if(!assignedLearnerIds)return null;
     const s=new Set(assignedLearnerIds);
-    const me=normalizeCode(instructorUser?.name);
+    const me=normalizeCode(viewUser?.name);
     if(me)learners.forEach(l=>{if(parseInstructorNames(l.instructor).some(n=>normalizeCode(n)===me))s.add(l.id);});
     return s;
   })();
@@ -5244,8 +5259,8 @@ export default function App() {
     if(isRSActive&&activeTab!=="prayers") goTab("prayers");
   },[isRSActive,activeTab]);
 
-  const isLead=effRole!=="instructor"||["lead","admin"].includes(instructorUser?.role);
-  const isAdmin=effRole==="instructor"&&instructorUser?.role==="admin";
+  const isLead=effRole!=="instructor"||["lead","admin"].includes(viewUser?.role);
+  const isAdmin=effRole==="instructor"&&viewUser?.role==="admin";
   if(!role) return <LoginScreen onLogin={handleLogin}/>;
 
   return <div style={{minHeight:"100vh",background:C.lightGray,fontFamily:"Raleway,sans-serif"}} onClick={()=>setLearnerDropdownMenu(null)}>
@@ -5294,25 +5309,28 @@ export default function App() {
         <div style={{color:C.blue,fontSize:isMobile?9:11,letterSpacing:2,textTransform:"uppercase",fontWeight:"700",marginTop:2}}>Progress Tracker</div>
       </div>
       <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",justifyContent:"flex-end",rowGap:8,padding:"8px 0",marginLeft:"auto"}}>
-        {!isMobile&&effRole==="instructor"&&instructorUser&&<span style={{color:C.midGray,fontSize:13,fontWeight:"600"}}>{instructorUser.name}, {instructorUser.role==="lead"?"Lead Instructor":instructorUser.role==="admin"?"Admin":"Team Member"}</span>}
+        {!isMobile&&effRole==="instructor"&&viewUser&&<span style={{color:C.midGray,fontSize:13,fontWeight:"600"}}>{viewUser.name}, {viewUser.role==="lead"?"Lead Instructor":viewUser.role==="admin"?"Admin":"Team Member"}</span>}
         {!isMobile&&effRole==="parent"&&<span style={{color:C.midGray,fontSize:13,fontWeight:"600"}}>Parent</span>}
-        {instructorUser&&instructorUser.role==="team"&&<a href="mailto:cantorchilds@tbiport.org?subject=Question from Team Member" style={{padding:isMobile?"5px 8px":"6px 12px",borderRadius:8,border:`1px solid ${C.blue}55`,background:C.lightBlue,color:C.blue,fontSize:isMobile?11:12,fontFamily:"Raleway,sans-serif",fontWeight:"700",textDecoration:"none",flexShrink:0}}>✉ Contact Cantor David</a>}
+        {viewUser&&viewUser.role==="team"&&<a href="mailto:cantorchilds@tbiport.org?subject=Question from Team Member" style={{padding:isMobile?"5px 8px":"6px 12px",borderRadius:8,border:`1px solid ${C.blue}55`,background:C.lightBlue,color:C.blue,fontSize:isMobile?11:12,fontFamily:"Raleway,sans-serif",fontWeight:"700",textDecoration:"none",flexShrink:0}}>✉ Contact Cantor David</a>}
         {isAdmin&&<TasksButton isMobile={isMobile} onGoToLearner={id=>{setSelectedLearner(id);goTab("prayers");}}/>}
         {effRole==="instructor"&&isLead&&<button onClick={()=>setShowSettings(true)} style={{background:C.lightBlue,border:`1px solid ${C.blue}55`,color:C.blue,borderRadius:8,padding:isMobile?"5px 10px":"6px 14px",cursor:"pointer",fontSize:isMobile?12:13,fontFamily:"Raleway,sans-serif",fontWeight:"700"}}>Settings</button>}
-        {effRole==="instructor"&&instructorUser?.role==="team"&&<button onClick={()=>setShowTutorial(true)} style={{background:"none",border:"1px solid #dee2e6",color:C.navy,borderRadius:8,padding:isMobile?"5px 10px":"6px 14px",cursor:"pointer",fontSize:isMobile?12:13,fontFamily:"Raleway,sans-serif",fontWeight:"700"}}>❓ Tutorial</button>}
+        {effRole==="instructor"&&viewUser?.role==="team"&&<button onClick={()=>setShowTutorial(true)} style={{background:"none",border:"1px solid #dee2e6",color:C.navy,borderRadius:8,padding:isMobile?"5px 10px":"6px 14px",cursor:"pointer",fontSize:isMobile?12:13,fontFamily:"Raleway,sans-serif",fontWeight:"700"}}>❓ Tutorial</button>}
         {canPreview&&<div role="group" aria-label="View as" style={{display:"inline-flex",flexShrink:0,border:`1px solid ${C.blue}55`,borderRadius:8,overflow:"hidden"}}>
-          {[["instructor",isDesktop?"Instructor":"Instr."],["learner","Learner"],["parent","Parent"]].map(([r,lab])=>{
-            const on=(r==="instructor"&&!previewing)||(previewing&&previewRole===r);
-            const disabled=r!=="instructor"&&!selectedLearner;
+          {[["instructor",isDesktop?"Instructor":"Instr."],...(canPreviewTeam?[["team","Team"]]:[]),["learner","Learner"],["parent","Parent"]].map(([r,lab])=>{
+            const on=(r==="instructor"&&!previewing)||(r==="team"&&previewingTeam)||(!!previewLearner&&previewRole===r);
+            const disabled=(r==="learner"||r==="parent")&&!selectedLearner;
             return <button key={r} disabled={disabled} onClick={()=>startPreview(r==="instructor"?null:r)} title={disabled?"Select a learner first":`View as ${lab}`} style={{background:on?C.blue:"white",color:on?"white":C.blue,border:"none",whiteSpace:"nowrap",flexShrink:0,padding:isMobile?"5px 7px":"6px 11px",fontSize:isMobile?11:12,fontWeight:"700",fontFamily:"Raleway,sans-serif",cursor:disabled?"not-allowed":"pointer",opacity:disabled?0.5:1}}>{lab}</button>;
           })}
         </div>}
+        {previewingTeam&&teamMembers.length>1&&<select className="tbi-body" value={previewTeamUser?.id||""} onChange={e=>setPreviewTeamUser(teamMembers.find(t=>t.id===e.target.value)||null)} aria-label="Team member" style={{padding:"5px 8px",borderRadius:8,border:`1px solid ${C.blue}55`,color:C.navy,fontSize:12,background:"white",flexShrink:0}}>
+          {teamMembers.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
+        </select>}
         <button onClick={signOut} style={{background:"none",border:"1px solid #dee2e6",color:C.midGray,borderRadius:8,padding:isMobile?"5px 10px":"6px 14px",cursor:"pointer",fontSize:isMobile?12:13,fontFamily:"Raleway,sans-serif",fontWeight:"600"}}>Sign Out</button>
       </div>
     </div>
 
     {previewing&&<div style={{background:C.gold,color:C.navy,padding:isMobile?"8px 12px":"9px 32px",display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",fontFamily:"Raleway,sans-serif",fontSize:13,fontWeight:"700",position:"sticky",top:isMobile?52:66,zIndex:99}}>
-      <span>👁 Previewing as {previewLearner.name} ({previewRole==="learner"?"Learner":"Parent"}) · Read-only</span>
+      <span>👁 Previewing as {previewingTeam?`${previewTeamUser.name} (Team member)`:`${previewLearner.name} (${previewRole==="learner"?"Learner":"Parent"})`} · Read-only</span>
       <button onClick={()=>startPreview(null)} style={{marginLeft:"auto",background:C.navy,color:"white",border:"none",borderRadius:6,padding:"4px 12px",fontSize:12,fontWeight:"800",cursor:"pointer",fontFamily:"Raleway,sans-serif"}}>Exit</button>
     </div>}
     {previewToast&&<div style={{position:"fixed",bottom:20,left:"50%",transform:"translateX(-50%)",background:C.navy,color:"white",padding:"8px 16px",borderRadius:20,fontFamily:"Raleway,sans-serif",fontSize:13,fontWeight:"700",zIndex:5000,boxShadow:"0 6px 20px rgba(0,0,0,0.25)"}}>Preview — changes not saved</div>}
@@ -5330,7 +5348,7 @@ export default function App() {
             <select className="tbi-body" value={selectedLearner||""} onChange={e=>setSelectedLearner(e.target.value)}
               style={{width:"100%",padding:"10px 14px",borderRadius:10,border:`2px solid ${C.blue}`,background:"white",color:C.navy,fontFamily:"Raleway,sans-serif",fontWeight:"700",fontSize:14,cursor:"pointer",appearance:"none",paddingRight:32}}>
               <option value="" disabled>— Select a learner —</option>
-              {(instructorUser?.role==="team"||instructorUser?.role==="lead"||instructorUser?.role==="admin")&&yourLearnerIds?(()=>{
+              {(viewUser?.role==="team"||viewUser?.role==="lead"||viewUser?.role==="admin")&&yourLearnerIds?(()=>{
                 const byDate=(a,b)=>{
                   if(!a.date_of_service&&!b.date_of_service)return 0;
                   if(!a.date_of_service)return 1;
@@ -5338,7 +5356,7 @@ export default function App() {
                   return a.date_of_service.localeCompare(b.date_of_service);
                 };
                 const byLastName=(a,b)=>lastNameOf(a.name).localeCompare(lastNameOf(b.name));
-                const sortFn=(instructorUser.role==="lead"||instructorUser.role==="admin")?byDate:byLastName;
+                const sortFn=(viewUser.role==="lead"||viewUser.role==="admin")?byDate:byLastName;
                 const mine=learners.filter(l=>yourLearnerIds.has(l.id)).sort(sortFn);
                 const others=learners.filter(l=>!yourLearnerIds.has(l.id)).sort(sortFn);
                 return <>
@@ -5371,7 +5389,7 @@ export default function App() {
       {selectedLearner&&effRole==="instructor"&&(()=>{
         const l=learners.find(x=>x.id===selectedLearner)||archivedLearners.find(x=>x.id===selectedLearner);
         if(!l)return null;
-        return <InstructorLearnerCard key={l.id} isLead={isLead} instructorUser={instructorUser}
+        return <InstructorLearnerCard key={l.id} isLead={isLead} instructorUser={viewUser}
           l={l} isMobile={isMobile}
           formatLastSignedIn={formatLastSignedIn}
           formatServiceDate={formatServiceDate}
@@ -5399,7 +5417,7 @@ export default function App() {
 
       {(selectedLearner||(effRole==="parent"&&learnerId))&&<div key={`view-${effRole}`}>
         {activeTab==="home"&&effRole==="learner"&&!isRSActive&&<SimplifiedLearnerHome learnerId={selectedLearner} onChoose={goTab}/>}
-        {activeTab==="prayers"    &&<PrayerTracker  sectionsKey={`${activeLearner?.show_torah_service?1:0}${activeLearner?.show_shacharit?1:0}${activeLearner?.show_maariv?1:0}${activeLearner?.category||""}`} learnerId={selectedLearner||learnerId} role={effRole} isLead={isLead} instructorUser={instructorUser} onDing={()=>setShowDing(true)} mediaRefreshKey={settingsRefreshKey} learnerVoiceTrack={activeLearner?.voice_track||null} simplified={effRole==="learner"&&learnerViewMode!=="full"}/>}
+        {activeTab==="prayers"    &&<PrayerTracker  sectionsKey={`${activeLearner?.show_torah_service?1:0}${activeLearner?.show_shacharit?1:0}${activeLearner?.show_maariv?1:0}${activeLearner?.category||""}`} learnerId={selectedLearner||learnerId} role={effRole} isLead={isLead} instructorUser={viewUser} onDing={()=>setShowDing(true)} mediaRefreshKey={settingsRefreshKey} learnerVoiceTrack={activeLearner?.voice_track||null} simplified={effRole==="learner"&&learnerViewMode!=="full"}/>}
         {activeTab==="assignments"&&!isRSActive&&<Assignments    learnerId={selectedLearner||learnerId} role={effRole} isLead={isLead} learner={learners.find(l=>l.id===selectedLearner)||currentLearnerData}/>}
         {activeTab==="services"   &&!isRSActive&&<ServiceAttendance learnerId={selectedLearner||learnerId} role={effRole} isLead={isLead}/>}
       </div>}
@@ -5412,7 +5430,7 @@ export default function App() {
     {showTutorial  &&<TutorialOverlay steps={TEAM_TOUR_STEPS} goTab={goTab} onClose={()=>setShowTutorial(false)}/>}
     {showDing      &&<DingModal       onClose={()=>setShowDing(false)}/>}
     {(role==="learner"||role==="parent")&&!previewing&&learnerId&&<LiveListener learnerId={learnerId}/>}
-    {showSettings&&effRole==="instructor"&&isLead&&<SettingsModal learnerId={selectedLearner} instructorUser={instructorUser} onClose={()=>setShowSettings(false)} onMediaChange={()=>setSettingsRefreshKey(k=>k+1)} archivedLearners={archivedLearners} showArchived={showArchived} setShowArchived={setShowArchived} loadArchivedLearners={loadArchivedLearners} formatServiceDate={formatServiceDate} handleRestore={handleRestore} setDeleteConfirm={setDeleteConfirm}/>}
+    {showSettings&&effRole==="instructor"&&isLead&&<SettingsModal learnerId={selectedLearner} instructorUser={viewUser} onClose={()=>setShowSettings(false)} onMediaChange={()=>setSettingsRefreshKey(k=>k+1)} archivedLearners={archivedLearners} showArchived={showArchived} setShowArchived={setShowArchived} loadArchivedLearners={loadArchivedLearners} formatServiceDate={formatServiceDate} handleRestore={handleRestore} setDeleteConfirm={setDeleteConfirm}/>}
     {showAddLearner&&<AddLearnerModal onAdd={l=>{
       const sorted=[...learners,l].sort((a,b)=>{if(!a.date_of_service)return 1;if(!b.date_of_service)return -1;return a.date_of_service<b.date_of_service?-1:1;});
       setLearners(sorted);setSelectedLearner(l.id);setShowAddLearner(false);
