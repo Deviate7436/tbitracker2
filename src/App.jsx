@@ -321,6 +321,10 @@ async function sb(path, method="GET", body=null, extra_headers={}) {
 
 // Supabase helpers
 const DB = {
+  // Shared reading translation edits (one row per verse, e.g. ref "Isaiah.42.5")
+  getReadingTranslations: (refs) => refs&&refs.length?sb(`reading_translations?select=*&ref=in.(${refs.map(r=>encodeURIComponent(`"${r}"`)).join(",")})`):Promise.resolve([]),
+  upsertReadingTranslation: (row) => sb("reading_translations?on_conflict=ref", "POST", row, {"Prefer":"resolution=merge-duplicates,return=representation"}),
+  deleteReadingTranslation: (ref) => sb(`reading_translations?ref=eq.${encodeURIComponent(ref)}`, "DELETE"),
   // Learners
   getLearners: () => sb("learners?select=*&order=name"),
   getLearner: (id) => sb(`learners?id=eq.${id}&select=*`).then(rows => (rows || [])[0] || null),
@@ -1798,8 +1802,11 @@ async function combinePagesPdf(pages,withNotes){
 }
 
 // ── Multi-Page Viewer ─────────────────────────────────────────────────────
-function MultiPageViewer({pages,title,onClose,canAnnotate=false,onSavePageAnnotations=null,statusControl=null,live=null,follow=null}) {
+function MultiPageViewer({pages,title,onClose,canAnnotate=false,onSavePageAnnotations=null,statusControl=null,live=null,follow=null,reading=null,initialTab="pdf"}) {
   const [pageIdx,setPageIdx]=useState(0);
+  // reading = {serviceDate,kind,canEdit,editorName}: adds a Text + Translation tab (Maftir/Haftarah cards)
+  const [tab,setTab]=useState(reading?initialTab:"pdf");
+  const textTab=!!reading&&tab==="text";
   const hostLiveRef=useRef(false);
   // ── Live: host (instructor) ──
   const [liveOn,setLiveOn]=useState(false);
@@ -1952,10 +1959,14 @@ function MultiPageViewer({pages,title,onClose,canAnnotate=false,onSavePageAnnota
             :<span style={{background:"white",borderRadius:20,padding:"1px 2px",flexShrink:0}}><StatusBadge status={st}/></span>;})()}
         <button onClick={requestClose} aria-label="Close" style={{background:"none",border:"none",color:"white",fontSize:24,cursor:"pointer",lineHeight:1,flexShrink:0}}>✕</button>
       </div>
+      {reading&&<div style={{display:"flex",gap:6,padding:"8px 16px",background:"#f8f9fa",borderBottom:"1px solid #e9ecef",flexShrink:0}}>
+        {[["pdf","📄 PDF"],["text","📖 Text + Translation"]].map(([k,l])=><button key={k} onClick={()=>{if(!annotating)setTab(k);}} disabled={annotating} style={{padding:"5px 14px",borderRadius:16,border:`1.5px solid ${C.navy}`,background:tab===k?C.navy:"white",color:tab===k?"white":C.navy,fontSize:12,fontWeight:"800",fontFamily:"Raleway,sans-serif",cursor:annotating?"not-allowed":"pointer"}}>{l}</button>)}
+      </div>}
       {page.audio_url&&<div style={{padding:"10px 16px",background:"#f8f9fa",borderBottom:"1px solid #e9ecef",flexShrink:0}}>
         <AudioPlayer key={`a-${pageIdx}-${page.audio_url}`} controlRef={audioCtl} url={page.audio_url} name={page.audio_name||`${title} — ${pageLabel(page,pageIdx)}`}/>
       </div>}
-      <div onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} style={{flex:1,minHeight:0,display:"flex",flexDirection:"column",background:"white"}}>
+      {textTab&&<ReadingTextView serviceDate={reading.serviceDate} kind={reading.kind} canEdit={!!reading.canEdit} editorName={reading.editorName||""}/>}
+      {!textTab&&<div onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} style={{flex:1,minHeight:0,display:"flex",flexDirection:"column",background:"white"}}>
         {page.pdf_url
           ?<PdfCanvasDocument key={`${pageIdx}-${page.pdf_url}`} url={page.pdf_url} title={`${title} — ${pageLabel(page,pageIdx)}`}
             annotations={(follow&&followAnn)?followAnn:(page.annotations||null)} canAnnotate={canAnnotate&&!!onSavePageAnnotations}
@@ -1964,8 +1975,8 @@ function MultiPageViewer({pages,title,onClose,canAnnotate=false,onSavePageAnnota
             onSaveAnnotations={onSavePageAnnotations?(ann=>onSavePageAnnotations(pageIdx,ann)):null}
             onAnnotatingChange={setAnnotating}/>
           :<div style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",color:C.midGray,fontFamily:"Raleway,sans-serif",fontSize:14,padding:20,textAlign:"center"}}>{page.audio_url?"🎵 Audio only — no PDF for this page":"No PDF for this page"}</div>}
-      </div>
-      <div style={{position:"relative",padding:"10px 64px",borderTop:"1px solid #e9ecef",background:"#fafbfc",display:"flex",alignItems:"center",justifyContent:"center",gap:8,flexShrink:0}}>
+      </div>}
+      {!textTab&&<div style={{position:"relative",padding:"10px 64px",borderTop:"1px solid #e9ecef",background:"#fafbfc",display:"flex",alignItems:"center",justifyContent:"center",gap:8,flexShrink:0}}>
         {page.pdf_url&&<div style={{position:"absolute",right:28,top:"50%",transform:"translateY(-50%)",display:"flex",alignItems:"center"}}>
           {dlBusy?<span style={{fontSize:11,color:C.midGray,fontFamily:"Raleway,sans-serif"}}>…</span>
             :<DownloadIconButton onClick={()=>startDownload("page")} title="Download PDF" color={C.blue}/>}
@@ -1975,7 +1986,7 @@ function MultiPageViewer({pages,title,onClose,canAnnotate=false,onSavePageAnnota
           {pages.map((pg,i)=><button key={pg.id||i} onClick={()=>{if(!annotating)setPageIdx(i);}} title={pageLabel(pg,i)} aria-label={pageLabel(pg,i)} style={bubble(i)}>{i+1}</button>)}
         </div>
         {total>1&&<button onClick={goNext} disabled={pageIdx===total-1||annotating} aria-label="Next page" style={arrow(pageIdx===total-1||annotating)}>›</button>}
-      </div>
+      </div>}
     </div>
     {askNotes&&<div onClick={()=>setAskNotes(null)} style={{position:"fixed",inset:0,background:"rgba(10,30,60,0.6)",zIndex:3100,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
       <div onClick={e=>e.stopPropagation()} style={{background:"white",borderRadius:14,padding:"22px 24px",maxWidth:340,width:"100%",textAlign:"center",boxShadow:"0 20px 60px rgba(0,0,0,0.35)",fontFamily:"Raleway,sans-serif"}}>
@@ -2695,6 +2706,156 @@ function sefariaRef(a){
   const label=`${String(a.k).replace(/^II /,"2 ").replace(/^I /,"1 ")} ${a.b}${(a.e&&a.e!==a.b)?`–${c1===c2?v2:a.e}`:""}`;
   return {label,url:`https://www.sefaria.org/${book}.${range}?lang=bi`};
 }
+// Raw @hebcal segments {k,b,e} for the service date: maftir (triennial) and haftarah (may be several pieces)
+function readingSegmentsForDate(iso){
+  const out={maftir:[],haftarah:[]};
+  if(!iso)return out;
+  try{
+    const [y,m,d]=String(iso).split("-").map(Number);
+    const dt=new Date(y,m-1,d,12);
+    const ley=getLeyningOnDate(new HDate(dt),false);
+    if(!ley)return out;
+    let tri=null;
+    const pe=HebrewCalendar.calendar({start:dt,end:dt,il:false,sedrot:true}).find(e=>e.getFlags()&flags.PARSHA_HASHAVUA);
+    if(pe){try{tri=getTriennialForParshaHaShavua(pe,false)?.aliyot||null;}catch(e){tri=null;}}
+    const M=(tri&&tri.M)||(ley.fullkriyah&&ley.fullkriyah.M)||null;
+    if(M&&M.k&&M.b)out.maftir.push(M);
+    const h=Array.isArray(ley.haft)?ley.haft:(ley.haft?[ley.haft]:[]);
+    h.forEach(a=>{if(a&&a.k&&a.b)out.haftarah.push(a);});
+  }catch(e){console.error("Reading lookup failed:",e);}
+  return out;
+}
+// ── Text + Translation (Sefaria Hebrew/English, verse by verse) ─────────────
+// English: Sefaria's default version for the book (Torah = The Contemporary Torah, JPS 2006).
+// Clergy edits are shared by every learner: table reading_translations, one row per verse.
+const SEFARIA_TEXT_CACHE={};
+function cleanSefariaText(t){
+  return String(t||"").replace(/<[^>]*>/g,"").replace(/\{[פס]\}/g,"")
+    .replace(/&nbsp;|&thinsp;/g," ").replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&lt;/g,"<").replace(/&gt;/g,">")
+    .replace(/\s+/g," ").trim();
+}
+async function fetchSefariaVerses(seg){
+  const book=String(seg.k).replace(/\s+/g,"_");
+  const [c1,v1]=String(seg.b).split(":").map(Number);const [c2,v2]=String(seg.e||seg.b).split(":").map(Number);
+  const tref=c1===c2?`${book}.${c1}.${v1}-${v2}`:`${book}.${c1}.${v1}-${c2}.${v2}`;
+  if(SEFARIA_TEXT_CACHE[tref])return SEFARIA_TEXT_CACHE[tref];
+  const res=await fetch(`https://www.sefaria.org/api/v3/texts/${encodeURIComponent(tref)}?version=hebrew&version=english&return_format=text_only`);
+  if(!res.ok)throw new Error(`Sefaria ${res.status}`);
+  const j=await res.json();
+  const vs=j.versions||[];
+  const he=vs.find(v=>v.language==="he")||{};const en=vs.find(v=>v.language==="en")||{};
+  // Flatten to [{c,v,text}] — one chapter is a flat list; several chapters are a list of lists
+  const flat=(txt)=>{
+    const out=[];
+    if(typeof txt==="string"){out.push({c:c1,v:v1,text:txt});return out;}
+    const multi=Array.isArray(txt)&&txt.some(x=>Array.isArray(x));
+    if(!multi){(txt||[]).forEach((t,i)=>out.push({c:c1,v:v1+i,text:t}));return out;}
+    txt.forEach((ch,ci)=>{const c=c1+ci;(Array.isArray(ch)?ch:[ch]).forEach((t,i)=>out.push({c,v:(ci===0?v1:1)+i,text:t}));});
+    return out;
+  };
+  const H=flat(he.text),E=flat(en.text);
+  const verses=H.map((h,i)=>({ref:`${book}.${h.c}.${h.v}`,label:`${h.c}:${h.v}`,he:cleanSefariaText(h.text),en:cleanSefariaText((E[i]||{}).text)}));
+  const out={verses,heVersion:he.versionTitle||"",enVersion:en.versionTitle||""};
+  SEFARIA_TEXT_CACHE[tref]=out;
+  return out;
+}
+function VerseRow({verse,showAll,override,canEdit,onSave,onReset}){
+  const [open,setOpen]=useState(false);
+  const [editing,setEditing]=useState(false);
+  const [draft,setDraft]=useState("");
+  const [busy,setBusy]=useState(false);
+  const shown=showAll||open||editing;
+  const english=override?override.english:verse.en;
+  async function save(){
+    const t=draft.trim();if(!t)return;
+    setBusy(true);try{await onSave(verse.ref,t);setEditing(false);}catch(e){console.error(e);alert("Could not save. Make sure the reading_translations table exists in Supabase.");}finally{setBusy(false);}
+  }
+  async function reset(){
+    if(!window.confirm("Remove the edit and go back to Sefaria's English for this verse? This changes it for every learner."))return;
+    setBusy(true);try{await onReset(verse.ref);setEditing(false);}catch(e){console.error(e);alert("Could not reset.");}finally{setBusy(false);}
+  }
+  return <div style={{borderBottom:"1px solid #f1f3f5",padding:"10px 4px"}}>
+    <div onClick={()=>{if(!editing)setOpen(o=>!o);}} role="button" title="Tap for English" style={{display:"flex",gap:10,alignItems:"flex-start",cursor:"pointer",direction:"rtl"}}>
+      <span style={{fontFamily:"Raleway,sans-serif",fontSize:11,fontWeight:"700",color:C.midGray,direction:"ltr",paddingTop:8,minWidth:34,textAlign:"left"}}>{verse.label}</span>
+      <span lang="he" style={{flex:1,fontFamily:"'Noto Serif Hebrew','Times New Roman',serif",fontSize:24,lineHeight:1.9,color:C.navy,textAlign:"right"}}>{verse.he}</span>
+    </div>
+    {shown&&<div style={{margin:"4px 0 2px 44px",padding:"8px 12px",background:"#f6f9fd",borderLeft:`3px solid ${override?C.gold:C.blue}`,borderRadius:6}}>
+      {editing
+        ?<div style={{display:"flex",flexDirection:"column",gap:6}}>
+          <textarea autoFocus value={draft} onChange={e=>setDraft(e.target.value)} rows={3} style={{width:"100%",boxSizing:"border-box",padding:"6px 8px",borderRadius:6,border:`1.5px solid ${C.blue}`,fontSize:14,fontFamily:"Raleway,sans-serif"}}/>
+          <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+            <button onClick={save} disabled={busy||!draft.trim()} style={{background:C.blue,color:"white",border:"none",borderRadius:6,padding:"4px 10px",cursor:"pointer",fontSize:12,fontWeight:"700",fontFamily:"Raleway,sans-serif"}}>{busy?"Saving…":"Save for all learners"}</button>
+            {override&&<button onClick={reset} disabled={busy} style={{background:"none",border:"none",color:C.red,cursor:"pointer",fontSize:11,textDecoration:"underline",fontFamily:"Raleway,sans-serif"}}>Use Sefaria's English</button>}
+            <button onClick={()=>setEditing(false)} style={{background:"none",border:"none",color:C.midGray,cursor:"pointer",fontSize:13}}>✕</button>
+          </div>
+          {verse.en&&<div style={{fontSize:11,color:C.midGray,fontFamily:"Raleway,sans-serif"}}>Sefaria: {verse.en}</div>}
+        </div>
+        :<div style={{fontFamily:"Raleway,sans-serif",fontSize:15,lineHeight:1.5,color:"#333"}}>
+          {english||<span style={{color:C.midGray,fontStyle:"italic"}}>No English for this verse</span>}
+          {(override||canEdit)&&<div style={{display:"flex",gap:10,alignItems:"center",marginTop:4}}>
+            {override&&<span style={{fontSize:10,color:C.gold,fontWeight:"800",letterSpacing:0.5}}>EDITED{override.updated_by?` · ${override.updated_by}`:""}</span>}
+            {canEdit&&<button onClick={e=>{e.stopPropagation();setDraft(english||"");setEditing(true);}} style={{background:"none",border:"none",color:C.blue,cursor:"pointer",fontSize:11,textDecoration:"underline",fontFamily:"Raleway,sans-serif",padding:0,fontWeight:"700"}}>Edit English</button>}
+          </div>}
+        </div>}
+    </div>}
+  </div>;
+}
+function ReadingTextView({serviceDate,kind,canEdit=false,editorName=""}){
+  const [data,setData]=useState(null); // {parts:[{label,verses}],heVersion,enVersion}
+  const [error,setError]=useState("");
+  const [overrides,setOverrides]=useState({});
+  const [showAll,setShowAll]=useState(false);
+  useEffect(()=>{
+    let dead=false;
+    setData(null);setError("");
+    const segs=(readingSegmentsForDate(serviceDate)[kind])||[];
+    if(!serviceDate){setError("Add a service date to see the text.");return;}
+    if(!segs.length){setError("No reading found for this date.");return;}
+    (async()=>{
+      try{
+        const got=await Promise.all(segs.map(fetchSefariaVerses));
+        const parts=got.map((g,i)=>({label:(sefariaRef(segs[i])||{}).label||"",verses:g.verses}));
+        if(dead)return;
+        setData({parts,heVersion:got[0]?.heVersion||"",enVersion:[...new Set(got.map(g=>g.enVersion).filter(Boolean))].join(" / ")});
+        try{
+          const refs=parts.flatMap(p=>p.verses.map(v=>v.ref));
+          const rows=await DB.getReadingTranslations(refs);
+          if(!dead)setOverrides(Object.fromEntries((rows||[]).map(r=>[r.ref,r])));
+        }catch(e){console.error("Translation edits load failed (table reading_translations missing?):",e);}
+      }catch(e){console.error(e);if(!dead)setError("Could not load the text from Sefaria.");}
+    })();
+    return ()=>{dead=true;};
+  },[serviceDate,kind]);
+  async function saveOverride(ref,english){
+    const row={ref,english,updated_by:editorName||null,updated_at:new Date().toISOString()};
+    const res=await DB.upsertReadingTranslation(row);
+    setOverrides(o=>({...o,[ref]:(res&&res[0])||row}));
+  }
+  async function resetOverride(ref){
+    await DB.deleteReadingTranslation(ref);
+    setOverrides(o=>{const n={...o};delete n[ref];return n;});
+  }
+  return <div style={{flex:1,minHeight:0,overflowY:"auto",padding:"10px 16px 20px",background:"white"}}>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+Hebrew:wght@400;500&display=swap" rel="stylesheet"/>
+    {error&&<div style={{color:C.midGray,fontFamily:"Raleway,sans-serif",fontSize:14,textAlign:"center",padding:30}}>{error}</div>}
+    {!error&&!data&&<div style={{color:C.midGray,fontFamily:"Raleway,sans-serif",fontSize:14,textAlign:"center",padding:30}}>Loading text…</div>}
+    {data&&<>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap",marginBottom:6}}>
+        <span style={{fontFamily:"Raleway,sans-serif",fontSize:12,color:C.midGray}}>Tap a verse to see its English.</span>
+        <button onClick={()=>setShowAll(v=>!v)} style={{background:showAll?C.navy:"white",color:showAll?"white":C.navy,border:`1px solid ${C.navy}`,borderRadius:16,padding:"3px 12px",fontSize:12,fontWeight:"700",fontFamily:"Raleway,sans-serif",cursor:"pointer"}}>{showAll?"Hide all English":"Show all English"}</button>
+      </div>
+      {data.parts.map((p,pi)=><div key={pi}>
+        {data.parts.length>1&&<div style={{fontFamily:"Raleway,sans-serif",fontWeight:"800",color:C.navy,fontSize:13,margin:"12px 0 2px"}}>{p.label}</div>}
+        {p.verses.map(v=><VerseRow key={v.ref} verse={v} showAll={showAll} override={overrides[v.ref]||null} canEdit={canEdit} onSave={saveOverride} onReset={resetOverride}/>)}
+      </div>)}
+      <div style={{marginTop:14,fontFamily:"Raleway,sans-serif",fontSize:10,color:C.midGray,lineHeight:1.5}}>
+        Text from <a href="https://www.sefaria.org" target="_blank" rel="noopener noreferrer" style={{color:C.midGray}}>Sefaria</a>.
+        {data.heVersion?` Hebrew: ${data.heVersion}.`:""}{data.enVersion?` English: ${data.enVersion}.`:""}
+        {Object.keys(overrides).length?" Verses marked EDITED were revised by TBI clergy.":""}
+      </div>
+    </>}
+  </div>;
+}
 function readingLinksForDate(iso){
   const out={maftir:[],haftarah:[]};
   if(!iso)return out;
@@ -2899,8 +3060,12 @@ function PrayerRow({prayer,role,isLead=true,instructorUser=null,onStatusChange,o
     const next=own.map((p,i)=>i===idx?{...p,annotations:ann}:p);
     await onLinkUpdate(prayer.id,{pages:next,...extra});
   }
-  const viewerPages=viewerPagesFor(prayer,defaultMedia,voiceTrack);
-  const hasMedia=viewerPages.length>0;
+  const viewerPagesRaw=viewerPagesFor(prayer,defaultMedia,voiceTrack);
+  const readKind=readingKind(prayer.name);
+  const reading=readKind&&serviceDate?{serviceDate,kind:readKind,canEdit:role==="instructor",editorName:instructorUser?.name||""}:null;
+  const [textOnly,setTextOnly]=useState(false); // opened from "Text + Translation" on a card with no media
+  const viewerPages=viewerPagesRaw.length?viewerPagesRaw:(reading?[{id:"text-only",label:"Text"}]:[]);
+  const hasMedia=viewerPagesRaw.length>0;
   const statusFromPages=!!(prayer.pages&&prayer.pages.length>1);
   const pagesForStatus=ownPagesFor(prayer,defaultMedia).list;
   async function updateOwnPages(mut,more={}){
@@ -2951,7 +3116,7 @@ function PrayerRow({prayer,role,isLead=true,instructorUser=null,onStatusChange,o
   }
 
   if(hidden&&role==="instructor") return <>
-    {showMultiPage&&hasMedia&&<MultiPageViewer pages={viewerPages} title={prayer.name} onClose={()=>setShowMultiPage(false)} canAnnotate={role==="instructor"} onSavePageAnnotations={savePageAnnotations} statusControl={viewerStatus} live={role==="instructor"?{prayerId:prayer.id,learnerId:prayer.learner_id,prayerName:prayer.name,instructorName:instructorUser?.name||"Your instructor"}:null}/>}
+    {showMultiPage&&(hasMedia||reading)&&<MultiPageViewer pages={viewerPages} title={prayer.name} onClose={()=>{setShowMultiPage(false);setTextOnly(false);}} reading={reading} initialTab={textOnly?"text":"pdf"} canAnnotate={role==="instructor"&&hasMedia} onSavePageAnnotations={savePageAnnotations} statusControl={viewerStatus} live={role==="instructor"?{prayerId:prayer.id,learnerId:prayer.learner_id,prayerName:prayer.name,instructorName:instructorUser?.name||"Your instructor"}:null}/>}
     <div style={{background:"white",borderRadius:10,borderLeft:`4px solid ${C.midGray}`,boxShadow:"0 1px 6px rgba(0,0,0,0.05)",marginBottom:8,opacity:0.82,padding:isMobile?"8px 12px":"9px 14px",paddingLeft:isMobile?70:76,display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,position:"relative"}}>
       <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",minWidth:0}}>
         <span style={{"--tbi-font":"body",fontFamily:"Raleway,sans-serif",fontWeight:"800",color:C.navy,fontSize:isMobile?13:14,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{prayer.name}</span>
@@ -2967,7 +3132,7 @@ function PrayerRow({prayer,role,isLead=true,instructorUser=null,onStatusChange,o
     : "white";
   const isNotStarted = (role==="learner"||role==="parent") && prayer.status==="Not Started";
   return <>
-    {showMultiPage&&hasMedia&&<MultiPageViewer pages={viewerPages} title={prayer.name} onClose={()=>setShowMultiPage(false)} canAnnotate={role==="instructor"} onSavePageAnnotations={savePageAnnotations} statusControl={viewerStatus} live={role==="instructor"?{prayerId:prayer.id,learnerId:prayer.learner_id,prayerName:prayer.name,instructorName:instructorUser?.name||"Your instructor"}:null}/>}
+    {showMultiPage&&(hasMedia||reading)&&<MultiPageViewer pages={viewerPages} title={prayer.name} onClose={()=>{setShowMultiPage(false);setTextOnly(false);}} reading={reading} initialTab={textOnly?"text":"pdf"} canAnnotate={role==="instructor"&&hasMedia} onSavePageAnnotations={savePageAnnotations} statusControl={viewerStatus} live={role==="instructor"?{prayerId:prayer.id,learnerId:prayer.learner_id,prayerName:prayer.name,instructorName:instructorUser?.name||"Your instructor"}:null}/>}
     <div
       style={{background:learnerCardBg,borderRadius:12,overflow:"hidden",borderLeft:`4px solid ${isNotStarted?"#dee2e6":statusColor}`,boxShadow:(isNotStarted?"none":"0 2px 8px rgba(0,0,0,0.06)"),marginBottom:8,position:"relative",opacity:reorder?.isDragging?0.4:(isNotStarted?0.6:1)}}>
       {reorder&&<span
@@ -3000,7 +3165,8 @@ function PrayerRow({prayer,role,isLead=true,instructorUser=null,onStatusChange,o
           <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
             {hasMedia
               ?<span data-tut="tut-view-media"><button onClick={()=>setShowMultiPage(true)} style={{padding:"4px 12px",borderRadius:6,border:`1.5px solid ${C.blue}`,background:C.lightBlue,color:C.blue,fontSize:12,cursor:"pointer",fontWeight:"700",fontFamily:"Raleway,sans-serif"}}>View</button></span>
-              :(role==="instructor"?<span style={{fontSize:11,color:"#ccc",fontStyle:"italic"}}>No media</span>:null)}
+              :(role==="instructor"&&!reading?<span style={{fontSize:11,color:"#ccc",fontStyle:"italic"}}>No media</span>:null)}
+            {!hasMedia&&reading&&<button onClick={()=>{setTextOnly(true);setShowMultiPage(true);}} style={{padding:"4px 12px",borderRadius:6,border:`1.5px solid ${C.blue}`,background:C.lightBlue,color:C.blue,fontSize:12,cursor:"pointer",fontWeight:"700",fontFamily:"Raleway,sans-serif"}}>📖 Text + Translation</button>}
             <TranslationLinks prayer={prayer} serviceDate={serviceDate} canEdit={role==="instructor"&&isLead} onLinkUpdate={onLinkUpdate}/>
             {role==="instructor"&&isLead&&<button onClick={()=>setMediaOpen(e=>!e)} style={{background:"none",border:"none",color:C.blue,cursor:"pointer",fontSize:11,textDecoration:"underline",fontFamily:"Raleway,sans-serif",padding:"2px 4px",fontWeight:"700"}}>{mediaOpen?"Hide Edit Media":"Edit Media"}</button>}
             {onDelete&&<button onClick={()=>onDelete(prayer.id,prayer.name)} style={{background:"none",border:"none",color:C.red,cursor:"pointer",fontSize:11,textDecoration:"underline",fontFamily:"Raleway,sans-serif",padding:"2px 4px",fontWeight:"700"}}>Delete</button>}
